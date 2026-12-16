@@ -753,60 +753,81 @@ vLLM-Omni 与上游最核心的架构差异不是“需要一套不同的 HTTP �
 
 <a id="architecture-1"></a>
 
-### 3.2 vLLM-Omni 整体目标架构（单端口融合 + 物理双轨）
+### 3.2 vLLM-Omni 终极目标架构（除 Worker / Model Runner 外全 Rust，与主仓对齐）
 
-本架构把原先割裂的“上游前端图”和“自建独立网关图”合并为统一的**单端口接入 + 物理双轨**拓扑：
-- **默认主路径（全 Python）**：单端口 Python API 与 `DuplexOrchestrator` 处于同一进程，保障 `journal` 与 `delivery.invalidate` 的原子打断语义；Stage 进程只做调度与 SHM 句柄透传，不解包复制像素。协调器保留为轻量 `spawn`-safe Python 子进程，不再独立重写 Rust。
-- **轨道 A（中长期可选 · 单端口前端扩展 `vllm-omni-rs`）**：独立 Cargo Workspace（`panic = "abort"`），直接编译组合上游 `vllm-cmd` / `vllm-server`，在同一端口上分流标准文本与 Omni 多阶段路由，不再另起独立代理 `omni-gateway`。
-- **轨道 B（按需可选 · 窄范围进程内扩展 `vllm-omni-native`）**：独立 Cargo Workspace（`panic = "unwind"`），只收录经 `B vs C` 实测过关的极少数自闭环纯 CPU 热点，按“纯核 + 薄 PyO3”双 crate 组织。
+为与上游 vLLM 的长期演进保持**架构一致性**并彻底消除混合多阶段流水线（AR + Diffusion）中的控制面割裂与 GIL 尾延迟，本节给出 vLLM-Omni 的**终极目标架构（End-State Architecture）**：**除 `Python Worker & Model Runner`（538k 行多模态模型层 + PyTorch / CUDA Graph / Triton / 成熟原生设备库）与薄启动插件入口外，其余前端接入、多阶段编排、全局协调、AR 与 Diffusion 双调度器、KV / WorldKV 记忆管理及跨阶段连接控制面全部统一重构为 Rust 物理双轨体系**。
+
+> **终态蓝图 vs 分阶段落地**：图 20 描绘的是终极目标形态；实际工程实施仍遵循第 1–2 章与第 6 章的实测 ROI 排序——**P0 先用纯 Python / GPU 止损拿走 58× / 17.7× 即时收益 → P1 落地已过门槛的 `omni-audio` → P2 随上游 `#74449` / `#72882` / `#66862` 定稿装配 `vllm-omni-rs`、复用上游 Rust AR 调度与 KV 并推进 `omni-orchestrator` / `omni-worldkv` → P3 终态收口将 `omni-diffusion-scheduler`、`omni-stage-connector` 与 `omni-coordinator` 统一迁入 Rust**。
+
+- **轨道 A · 全 Rust 前端与多阶段编排进程（`rust-frontend/`，`panic = "abort"`，零 PyO3）**：直接编译组合上游 `vllm-cmd` / `vllm-server` / `vllm-chat` / `vllm-text` / `vllm-llm` / `vllm-engine-core-client` / `vllm-shm-object-storage` / `vllm-mm-cache`，在同一单端口二进制内叠加 Omni 新增的多模态路由、媒体流封装、Multi-Stage DAG 编排、单主全双工状态机与集群协调器，不再另起独立代理 `omni-gateway`。
+- **轨道 B · 全 Rust 后端 EngineCore / 统一调度 / KV 与连接控制面（`rust-native/`，`panic = "unwind"`，纯核 + 薄 PyO3）**：AR 侧直接复用上游 `#66862`（`rust_core` 调度底座）与 `#72882`（`vllm-kv-cache` 离散前缀缓存）并去继承化适配；Omni 新增 `omni-diffusion-scheduler`（统一 Diffusion 与 AR 的 Rust 调度范式）、`omni-worldkv`（连续位姿记忆）与 `omni-stage-connector`（跨阶段 SHM / RDMA / Mooncake 控制面与并行权重元数据校验调度）。
+- **唯一永久保留 Python / GPU 的核心执行域**：`Python Worker & Model Runner` 承载 538,562 行多模态模型定义与设备调度，底层继续复用 PyTorch、CUDA Graph、Triton / FlashInfer、厂商 RDMA / NCCL、OpenSSL 与 PyAV / NVENC 硬件编解码器，不重复造设备与算子轮子。
 
 <a id="overall"></a>
 
 <a id="fig-12"></a>
 
-**图 20　vLLM-Omni 双轨混合模块架构（与图 19 上游 vLLM 1:1 前后端同构对照）**（严格按物理进程切分、零重复模块：左列 = 前端接入与多阶段编排进程，右列 = 后端 Stage / Scheduler / Worker 进程；绿色实线 = 复用上游已合入 Rust，橙色虚线 = 计划 / 按需 Rust，蓝色 = 保持 Python / GPU）
+**图 20　vLLM-Omni 终极目标架构：除 Worker / Model Runner 外全 Rust（与图 19 上游 vLLM 1:1 前后端同构对照）**（严格按物理进程切分、零重复模块：绿实线 = 复用上游已合入 Rust，绿虚线 = 复用上游进行中 Rust，橙实线 = vLLM-Omni 新增 Rust 模块，蓝实线 = 保持 Python / GPU 的薄启动与 Worker / Model Runner）
 
 ```mermaid
 flowchart TB
-    U["[对齐上游] 客户端与启动裁决 · 单端口 auto / fail-closed (保持 Python)"]
-    U <-->|默认入口| P["[Omni 新增] Python 单主 API · 协议 / journal / 原子 event_guard"]
-    U -.->|启动期二选一 · 轨道 A| G["[Omni 新增] vllm-omni-rs · 上游 #74449 单端口扩展 + omni-wire-schema (计划 Rust, abort)"]
-    G <-->|标准文本直连| V["[复用上游] vllm-cmd / vllm-server (已合入 Rust)"]
-    P <--> O["[Omni 新增] 多阶段编排 · Multi-Stage DAG + 轻量 spawn 协调器"]
-    G <-->|Omni 多阶段路由| O
-    O <-->|ZMQ 控制帧 + 透传句柄| S["Python Stage & Scheduler · AR 调度(继承上游) / Diffusion 调度(留 Python) / 透传 64B 句柄"]
-    S <-->|命令 + 签名句柄| W["Python Worker · 538k 行模型 / GPU .contiguous() / Pinned DMA / 线程池 SHA-256"]
-    W <--> D["设备运行时 · PyTorch / CUDA / OpenSSL / PyAV·NVENC"]
-    S -.->|去继承适配复用 · 不自研| SC["[对齐上游] AR Scheduler / KV (#72882 / #66862, 计划 Rust)"]
-    W -.->|对齐 vllm-shm-object-storage · 跨两跳直达 0.61ms| M["[对齐上游] 跨跳 SHM 环形区 (已合入语义 · 显式 release)"]
-    M -.-> P
-    P -.->|轨道 B · unwind| A["[Omni 新增] omni-audio-core + -py (P1 已过门槛 · 6.3–13.8×)"]
-    W -.->|轨道 B · unwind| H["[Omni 新增] omni-worldkv-core + -py (P2 独立候选)"]
-    classDef py fill:#e8f3fe,stroke:#3b82c4,color:#15436e
+    U["[对齐上游] Python 薄启动器 · frontend_selection / 插件注册 (保持 Python)"]
+    A0["[Omni 新增] vllm-omni-rs 单端口编译装配 · 组合上游 #74449 (Rust, abort)"]
+    U --> V1
+    A0 -.->|编译组合| V1
+    subgraph FE["轨道 A · 全 Rust 前端与多阶段编排进程 (panic=abort · 零 Python)"]
+        V1["[复用] vllm-cmd / vllm-server (已合入 Rust)"]
+        O1["[Omni 新增] omni-api-routes · TTS/图像/视频/全双工 WS (Rust)"]
+        V2["[复用] vllm-chat / llm-multimodal (已合入 Rust)"]
+        O2["[Omni 新增] omni-media-pipeline · SIMD 音频 + fMP4/PCM (Rust)"]
+        V3["[复用] vllm-text → vllm-llm (已合入 Rust)"]
+        O3["[Omni 新增] omni-orchestrator + coordinator · Multi-Stage DAG / 原子打断 / 协调 (Rust)"]
+        V4["[复用] vllm-engine-core-client · ZMQ/Msgpack (已合入 Rust)"]
+        O4["[Omni 新增] omni-wire-schema · 强 Schema 校验防 #68343 (Rust)"]
+        M1["[复用+扩展] vllm-shm-object-storage · 跨两跳句柄透传 + 大载荷溢出 (已合入 Rust)"]
+        M2["[复用] vllm-mm-cache · 多模态主机缓存 (已合入 Rust)"]
+        V1 --> V2 --> V3 --> V4
+        O1 --> O2 --> O3 --> O4
+    end
+    subgraph BE["后端多阶段执行域（轨道 B 全 Rust 控制内核 + Python Worker / Model Runner）"]
+        S1["[复用上游] Rust AR Scheduler · 对齐 #66862 rust_core (进行中 Rust)"]
+        S2["[Omni 新增] omni-diffusion-scheduler · Stepwise/Tick/离线/CFG·SP/透传句柄 (Rust)"]
+        K1["[复用上游] vllm-kv-cache · 对齐 #72882 离散前缀缓存 (进行中 Rust)"]
+        K2["[Omni 新增] omni-worldkv · 连续位姿检索/Rewind 回滚 (Rust)"]
+        C1["[Omni 新增] omni-stage-connector + omni-host-runtime · SHM/RDMA 路由 + 权重校验调度 (Rust)"]
+        W["Python Worker & Model Runner · 538k 行多模态模型 / GPU .contiguous() / Pinned DMA (永久留 Python)"]
+        D["设备与成熟原生库 · PyTorch / CUDA Graph / Triton / 厂商 RDMA / OpenSSL / PyAV·NVENC"]
+        S1 --> W
+        S2 --> W
+        K1 --> W
+        K2 --> W
+        C1 --> W
+        W --> D
+    end
+    V4 <-->|ZMQ 控制 + 64B 句柄| S1
+    O4 <-->|ZMQ 控制 + 64B 句柄| S2
+    M1 <-.->|跨跳 SHM 零拷贝| W
     classDef rs fill:#e3f6ef,stroke:#168773,color:#0d4b40
-    classDef wip fill:#fff4e0,stroke:#d97706,stroke-dasharray:5 3,color:#854607
-    classDef hw fill:#eef2f6,stroke:#7c93a8,color:#1e3a5f
-    class U,P,O,S,W py
-    class V,M rs
-    class G,A,H,SC wip
+    classDef rswip fill:#ecfaf5,stroke:#168773,stroke-dasharray:5 3,color:#0d4b40
+    classDef omni fill:#fff4e0,stroke:#d97706,color:#854607
+    classDef py fill:#e8f3fe,stroke:#2563eb,color:#15436e
+    classDef hw fill:#eef2f6,stroke:#64748b,color:#334155
+    class V1,V2,V3,V4,M1,M2 rs
+    class S1,K1 rswip
+    class A0,O1,O2,O3,O4,S2,K2,C1 omni
+    class U,W py
     class D hw
 ```
 
-**图 20 模块归属对照（哪些是 vLLM-Omni 新增，哪些复用 / 对齐上游）**：
+**图 20 终极目标架构模块归属对照（相比主仓 vLLM：哪些直接复用，哪些 Omni 新增，哪些保留 Python）**：
 
-| 来源归属 | 具体模块 | 语言与状态 | 职责与演进边界 |
+| 归属分类 | 层级与具体模块 | 与主仓关系 / 演进阶段 | 核心职责与架构边界 |
 |---|---|---|---|
-| **Omni 新增（Rust · 橙虚线）** | `omni-audio-core + -py`（P1 轨道 B）、`omni-worldkv-core + -py`（P2 轨道 B）、`vllm-omni-rs + omni-wire-schema`（P2 轨道 A） | 物理双 Workspace 隔离（`unwind` vs `abort`） | 仅覆盖实测撞上 Python 天花板的极窄热点：`omni-audio` 已过门槛（`6.3–13.8×`，单核 `145→300` 路）；`WorldKV` 独立按需评估；`vllm-omni-rs` 仅在 `>300 路/核` 且上游 `#74449` 定稿后编译挂载 |
-| **Omni 新增 / 优化（Python · 蓝框）** | 单主全双工 API（`journal` 去重 JSON + `event_guard`）、Multi-Stage DAG 编排、**Diffusion 调度器**（`BaseScheduler` / `StepScheduler`，~1.8k 行）、Stage 64B 句柄透传、轻量 `spawn` 协调器、离线按需 SHM + 8T `copy_`、线程池 SHA-256 | **长期保持 Python / GPU** | P0 收口拿走绝大部分收益：视频两跳 `35.63 → 0.61 ms`（58×）、400 MiB `1305 → 73.9 ms`（17.7×）、权重校验 `8.43 GB/s`；浮点帧（Rust 仅 1.5×）、Diffusion 调度器、协调器与独立网关均**止损不写 Rust** |
-| **复用 / 对齐上游（绿实线 + 橙虚线）** | 已合入复用：`vllm-cmd` / `vllm-server`（`#43774`）、`vllm-shm-object-storage`、`vllm-mm-cache`、`#72769` `auto` 启动裁决；**进行中对齐：`AR Scheduler / KV Cache`（`#72882` / `#66862`）** | 绿 = 上游已合入；橙 = 上游 PR 跟踪 | 标准文本入口与 SHM 语义直接复用上游；**AR/Generation 调度器（`OmniARScheduler`，~8.4k 行）不自研 Rust 调度器**——上游合入 `#72882` 时清理 `fast_allocate` monkey-patch 直接享受 5× Rust KV 提速，若上游 `#66862` 将 Scheduler 默认化，则从“Python 子类覆写”重构为“复用上游 Rust 调度底座 + 注入 Omni 扩展策略” |
-
-| 保留位置 | 负责内容 | 边界依据 |
-|---|---|---|
-| Python 入口与多阶段编排 | CLI、默认单端口 API、`DuplexOrchestrator`、Multi-Stage DAG、轻量 `spawn` 协调器、线程池权重校验 | 依赖模型插件与多阶段业务策略；启动期一次裁决入口模式 |
-| Python Stage 与 Worker | `StageEngineCore`、AR / Diffusion 调度主体、PyTorch 模型、GPU `.contiguous()`、流与设备事件、Stage 句柄透传 | 538,562 行模型层依赖动态图与设备后端；Stage 不解包像素 |
-| 轨道 B · 进程内 Rust（`unwind`） | 仅实测打满 Python 后的极少数自闭环 CPU 热点（如融合音频 SIMD、按需评估的独立 `WorldKV` 检索） | 纯核心 crate + 薄 PyO3 绑定；零 Python 引用；不覆写宿主 allocator |
-| 轨道 A · 单端口前端扩展（`abort`） | 基于上游 `vllm-cmd` / `Server::router_extension` 的单一监听二进制，复用上游文本、`vllm-shm-object-storage` 与 `/v1/realtime` 底座 | 避免额外 HTTP/WS 代理跳数，与上游 `#74449` / `#72769` 生命周期完全一致 |
-| 原生设备与传输库 | CUDA Graph、Triton、C++ 算子、厂商 RDMA、OpenSSL（`hashlib`）与硬件编解码器 | 保留成熟生态，不把设备运行时塞进通用 CPU 包 |
+| **复用上游已合入 Rust（绿 · 实线）** | `vllm-cmd` / `vllm-server`（`#43774`）、`vllm-chat`（`llm-multimodal`）、`vllm-text → vllm-llm`、`vllm-engine-core-client`、`vllm-shm-object-storage`、`vllm-mm-cache` | 直接编译依赖 `vllm@main`（零重复造轮子） | 承接单端口 HTTP/gRPC、标准文本/多模态 Chat、分词与会话管理、ZMQ/Msgpack 通信、跨进程单写多读环形 SHM 与主机多模态缓存；Omni 在 `vllm-shm-object-storage` 语义上扩展跨两跳句柄透传与按需大载荷溢出 |
+| **复用上游进行中 Rust（绿 · 虚线）** | `#74422` / `#74449`（单端口编译扩展）、`#53452` / `#69115`（Realtime WS & Audio）、`#73214`（MM Provider）、`#66862`（`rust_core` AR Scheduler）、`#72882`（`vllm-kv-cache` 离散前缀缓存） | 持续跟踪对齐，**绝不自研分叉**（P2 对接） | 复用上游单端口生命周期与实时语音入口；**AR 调度器（原 `OmniARScheduler`）与离散 `PrefixCache` 不自研 Rust**，待 `#72882` / `#66862` 定稿后去继承化适配并清理 `fast_allocate` monkey-patch，通过扩展点注入 Omni 多模态字段 |
+| **Omni 新增 Rust · 前端编排（橙 · 轨道 A）** | `vllm-omni-rs`（单端口装配）、`omni-api-routes`（TTS/图/视频/全双工 WS）、`omni-media-pipeline`（SIMD 融合音频 + fMP4/PCM）、`omni-orchestrator + coordinator`（Multi-Stage DAG / 全双工原子打断 / 集群协调）、`omni-wire-schema`（强 Schema 门禁） | 主仓无对应能力，Omni 专属新增（音频 P1 先行，前端编排 P2→P3 收口） | 解决主仓单阶段纯文本前端无法覆盖的 Omni 特有诉求：多模态专属协议路由、实测 `6.3–13.8×` 连续流音频核、Thinker→Talker→Code2Wav / DiT→VAE 跨阶段 DAG 编排、单主 `journal` 与 `delivery.invalidate` 原子打断、集群 Stage 路由协调及防 `#68343` 字段漂移强校验 |
+| **Omni 新增 Rust · 后端控制内核（橙 · 轨道 B）** | `omni-diffusion-scheduler`（Diffusion 统一 Rust 调度器）、`omni-worldkv`（连续位姿记忆）、`omni-stage-connector + omni-host-runtime`（跨阶段连接路由 / 内存池 / 权重校验调度） | 主仓无对应能力，Omni 专属新增（P2 `WorldKV` → P3 调度与连接面终态统一） | 与 AR Scheduler 保持统一 Rust EngineCore 范式：`omni-diffusion-scheduler` 接管 Stepwise / Tick / 离线批队列、CFG & 序列并行协调、热会话槽位隔离、步级缓存调度与 64B SHM 句柄零拷贝透传；`omni-worldkv` 承接连续相机位姿检索与 Rewind 回滚；`omni-stage-connector` 统一管理 SHM / RDMA / Mooncake 路由与内存池控制面 |
+| **永久保留 Python / GPU（蓝 / 灰）** | `frontend_selection.py`（薄启动与插件入口）、**`Python Worker & Model Runner`（538,562 行多模态模型层）**、设备与成熟原生库（PyTorch / CUDA Graph / Triton / FlashInfer / 厂商 RDMA·NCCL / OpenSSL / PyAV·NVENC） | 永久边界，不向 Rust 迁移 | 58.4% 代码量的模型定义高度依赖 PyTorch 动态图与快速模型迭代；`Model Runner` 负责张量组装、GPU `.contiguous()`、Pinned DMA 与设备事件流；算子、RDMA 传输内核、SHA-256 汇编与硬件视频编解码全部复用成熟生态 |
 
 <a id="architecture-2"></a>
 
@@ -834,31 +855,36 @@ sequenceDiagram
 
 <a id="architecture-3"></a>
 
-### 3.3 物理隔离的双 Workspace 目录规划
+### 3.3 物理隔离的双 Workspace 目录规划（终态模块版图 + 分阶段创建顺序）
 
-因为 Cargo 的 `[profile.*]`（`panic = "abort"` / `"unwind"`、`lto`）及全局 allocator 在单个 Workspace 内全局生效，不能混放 PyO3 `cdylib` 与独立前端二进制。本设计将原先 13-crate 单一 Workspace 精简并拆分为**两个独立 Workspace**，按 P1/P2 准入条件逐个创建，不预先铺空壳：
+因为 Cargo 的 `[profile.*]`（`panic = "abort"` / `"unwind"`、`lto`）及全局 allocator 在单个 Workspace 内全局生效，不能混放 PyO3 `cdylib` 与独立前端二进制。终极目标架构按物理隔离拆分为**两个独立 Workspace**，所有 crate 按“纯核心 + 薄绑定”与“单向分层”组织，并按 `[P1] → [P2] → [P3 终态]` 顺序渐进落地（不预先铺空壳）：
 
 ```text
-# 轨道 B：进程内纯 CPU PyO3 伴生包（独立 Workspace，强制 panic = "unwind"，沿用宿主 allocator）
-rust-native/
-├── Cargo.toml                         [profile.release] panic = "unwind"
-├── pyproject.toml                     maturin 构建 vllm-omni-native，纯 CPU 伴生包
+# 轨道 A：全 Rust 前端与多阶段编排（独立 Workspace，与上游一致 panic = "abort"，零 PyO3）
+rust-frontend/
+├── Cargo.toml                         直接依赖上游 vllm-cmd / vllm-server / vllm-chat / vllm-text /
+│                                      vllm-llm / vllm-engine-core-client / vllm-shm-object-storage / vllm-mm-cache
 └── crates/
-    ├── omni-audio-core/               [P1 候选] 纯 Rust 连续流重采样 + Base64 + G.711（无 PyO3，纯 cargo test）
-    ├── omni-audio-py/                 [P1 候选] 薄 PyO3 绑定，仅暴露整链融合接口
-    ├── omni-media-core/               [P1 候选] 纯 Rust 浮点帧量化与平面转换（仅实测命中时创建）
-    ├── omni-media-py/                 [P1 候选] 薄 PyO3 绑定
-    └── omni-worldkv-core/ + -py/      [P2 候选] 仅在长时 WorldKV 检索证实为瓶颈时独立立项（与 PrefixCache 解耦）
+    ├── omni-wire-schema/              [P2] 跨语言共享控制帧、64B 句柄与 Schema 黄金校验（防 #68343）
+    ├── omni-api-routes/               [P2] 多模态协议路由（TTS / 图像 / 视频 / 全双工 WS，对齐 #53452）
+    ├── omni-media-pipeline/           [P1/P2] 复用 omni-audio-core SIMD 音频热核 + fMP4/PCM 流封装适配
+    ├── omni-orchestrator/             [P2/P3] Multi-Stage DAG 编排 + 单主全双工状态机（journal/原子打断）
+    ├── omni-coordinator/              [P3 终态] 集群 Stage 副本发现、健康检查与多阶段路由协调
+    └── vllm-omni-rs/                  [P2] 单端口统一二进制（调用上游 #74422/#74449 扩展契约，零代理跳）
 
-# 轨道 A：上游 vllm-rs 单端口编译扩展（独立 Workspace，与上游一致 panic = "abort"，对齐上游 MSRV）
-rust-frontend/                         [P2 · 随上游 #74422/#74449 定稿后创建]
-├── Cargo.toml                         直接依赖上游 vllm-cmd / vllm-server / vllm-shm-object-storage
+# 轨道 B：后端全 Rust 控制内核与进程内热点（独立 Workspace，强制 panic = "unwind"，沿用宿主 allocator）
+rust-native/
+├── Cargo.toml                         [profile.release] panic = "unwind"；对齐上游 rust_core / vllm-kv-cache
+├── pyproject.toml                     maturin 构建 vllm-omni-native（纯 CPU 伴生包，薄 PyO3 驱动 Worker）
 └── crates/
-    ├── omni-wire-schema/              跨语言共享控制帧与 Schema 黄金校验（防 #68343 字段漂移）
-    └── vllm-omni-rs/                  薄二进制：调用 run_with_frontend_extension + Server::router_extension
+    ├── omni-audio-core/ + -py/        [P1 已过门槛] 连续流 SIMD 重采样 + Base64 + G.711（6.3–13.8×）
+    ├── omni-ar-adapter/               [P2 对齐上游] 复用上游 #66862 AR Scheduler 与 #72882 vllm-kv-cache 的 Omni 扩展层
+    ├── omni-worldkv-core/ + -py/      [P2] 连续相机位姿检索 + Rewind 回滚 + 长时世界记忆槽（与 PrefixCache 解耦）
+    ├── omni-diffusion-scheduler/      [P3 终态] Diffusion 统一 Rust 调度器（Stepwise/Tick/离线/CFG·SP/透传句柄） + -py
+    └── omni-stage-connector/          [P3 终态] 跨阶段 SHM/RDMA/Mooncake 路由控制面、内存池与并行权重校验调度 + -py
 ```
 
-**明确不创建的原草案 Crate**　`omni-coordd`（改轻量 Python `spawn`）、`omni-weight-store`（改 Python `ThreadPoolExecutor` + `hashlib`）、`omni-rdma-ctrl`（改 Python `bisect`）、`omni-sched-kernels`（收益不足）、独立代理 `omni-gateway`（并入轨道 A 单端口扩展）、混装 11 模块的 `omni-py` 以及硬合并的 `omni-prefix-core`。
+**终态依然严守的四条红线（绝不重复造轮子）**：① 不另起独立代理 `omni-gateway`（统一编译进 `vllm-omni-rs` 单端口二进制）；② 不自研离散 `PrefixCache` 与 AR 调度内核（直接复用上游 `#72882` / `#66862`）；③ 不重写 `Python Worker & Model Runner`（538k 行多模态模型层永久留 Python）；④ 不重写底层计算与原生协议内核（PyTorch / CUDA Graph / Triton / 厂商 RDMA / OpenSSL / PyAV·NVENC 继续以原生库复用）。
 
 <a id="modules"></a>
 
