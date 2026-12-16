@@ -37,7 +37,7 @@
 
 <!-- Title -->
 <text class="title" x="800" y="34">实时世界模型（LingBot 13.71 MiB/块）两跳数据面痛点与纯 Python/GPU 透传回放</text>
-<text class="sub" x="800" y="55">NVIDIA L20X + Xeon 8480C 三进程实测（剔除 10 块预热，50 块稳态 P50）· 250 ms 出块节拍示意 · 旁注离线 400 MiB 与权重并行 SHA-256 止损结果</text>
+<text class="sub" x="800" y="55">真卡三进程实测（剔除 10 块预热，50 块稳态 P50）· 250 ms 出块节拍示意 · 旁注离线 400 MiB 与权重并行 SHA-256 止损结果</text>
 
 <!-- Time Axis: x=260 (0ms) to x=1560 (600ms) -> 2.167 px/ms, every 60ms = 130px -->
 <!-- Translucent Highlight Bands -->

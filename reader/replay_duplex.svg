@@ -37,7 +37,7 @@
 
 <!-- Title -->
 <text class="title" x="800" y="34">全双工语音高并发（C=128 单核 APIServer）Python 痛点与重构后流水线回放</text>
-<text class="sub" x="800" y="55">50 Hz 入站（20 ms 24 kHz PCM16 Base64 → 16 kHz）· 4 Hz 出站（250 ms 48 kB PCM → 64 kB Base64）· 每 4 s Barge-in 打断 · Xeon 8480C 单核实测映射</text>
+<text class="sub" x="800" y="55">50 Hz 入站（20 ms 24 kHz PCM16 Base64 → 16 kHz）· 4 Hz 出站（250 ms 48 kB PCM → 64 kB Base64）· 每 4 s Barge-in 打断 · 单核实测映射</text>
 
 <!-- Time Axis Coordinates: x=260 (0ms) to x=1560 (500ms), 2.6 px/ms, every 50ms = 130px -->
 <!-- Translucent Vertical Highlight Bands -->

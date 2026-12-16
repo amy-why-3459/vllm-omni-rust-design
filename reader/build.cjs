@@ -76,7 +76,7 @@ function build(diagrams){
   let body = source.replace(/^\*\*阅读入口\*\*.+$/m,'').replace(/<a id="overall"><\/a>\n\n/,'');
   body = body.replace(/^<a id="([^"]+)"><\/a>\n\n(#{2,4}) (.+)$/gm,(_,id,h,title)=>{
     const parts=title.match(/^(\d+(?:\.\d+)*|附录)\.?\s+(.+)/);
-    if(h.length===2 || ['motivation','python-pain','why-rust','benefits','scale','paths','measurements','shm-results','offline-results','principles','upstream-model','architecture-1','transport','services','services-4','services-5'].includes(id)){
+    if(h.length===2 || ['motivation','python-pain','why-rust','benefits','paths','measurements','shm-results','offline-results','principles','upstream-model','architecture-1','transport','services','services-4','services-5'].includes(id)){
       const sign=h.length===2 ? (parts[1]==='附录'?'附':number(parts[1])) : (h.length===4?'·':parts[1]);
       const short={architecture:'总体目标架构',decision:'模块评估矩阵与优先级',modules:'核心模块详细设计',
         release:'构建、打包与多平台 CI/CD',upstream:'与上游双轨 Rust 协同','python-pain':'Python 运行时痛点',measurements:'实测 · 音频与 GIL 瓶颈',
