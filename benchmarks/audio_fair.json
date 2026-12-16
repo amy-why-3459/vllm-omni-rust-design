@@ -1,0 +1,274 @@
+{
+  "env": {
+    "cpu": "Intel Xeon Platinum 8480C (AVX-512/AVX2/FMA)",
+    "python": "3.12.13",
+    "numpy": "2.2.6",
+    "rust": "1.100.1 (PyO3 0.24.2, -C target-cpu=native, opt-level=3)",
+    "warmup_blocks": 50,
+    "steady_blocks": 500
+  },
+  "fixed_plan_20ms": {
+    "24000": {
+      "A_stock": {
+        "mean_us": 249.854,
+        "p50_us": 248.75,
+        "p95_us": 256.411,
+        "p99_us": 264.7,
+        "max_us": 292.546,
+        "max_error_lsb": 0,
+        "over_1_lsb": 0
+      },
+      "B1_reused": {
+        "mean_us": 80.117,
+        "p50_us": 77.307,
+        "p95_us": 83.371,
+        "p99_us": 89.322,
+        "max_us": 1090.6,
+        "max_error_lsb": 0,
+        "over_1_lsb": 0
+      },
+      "B2_numpy_einsum": {
+        "mean_us": 14.827,
+        "p50_us": 14.671,
+        "p95_us": 15.434,
+        "p99_us": 19.794,
+        "max_us": 24.058,
+        "max_error_lsb": 1,
+        "over_1_lsb": 0
+      },
+      "C_old_ctypes_scalar": {
+        "mean_us": 15.415,
+        "p50_us": 15.312,
+        "p95_us": 15.915,
+        "p99_us": 20.086,
+        "max_us": 21.18,
+        "max_error_lsb": 1,
+        "over_1_lsb": 0
+      },
+      "C_pyo3_simd": {
+        "mean_us": 5.08,
+        "p50_us": 5.024,
+        "p95_us": 5.257,
+        "p99_us": 5.403,
+        "max_us": 11.349,
+        "max_error_lsb": 1,
+        "over_1_lsb": 0
+      }
+    },
+    "44100": {
+      "A_stock": {
+        "mean_us": 910.467,
+        "p50_us": 917.212,
+        "p95_us": 977.705,
+        "p99_us": 1016.481,
+        "max_us": 1281.062,
+        "max_error_lsb": 0,
+        "over_1_lsb": 0
+      },
+      "B1_reused": {
+        "mean_us": 84.433,
+        "p50_us": 83.933,
+        "p95_us": 89.166,
+        "p99_us": 100.997,
+        "max_us": 108.743,
+        "max_error_lsb": 0,
+        "over_1_lsb": 0
+      },
+      "B2_numpy_einsum": {
+        "mean_us": 16.359,
+        "p50_us": 16.203,
+        "p95_us": 16.896,
+        "p99_us": 21.299,
+        "max_us": 28.565,
+        "max_error_lsb": 1,
+        "over_1_lsb": 0
+      },
+      "C_old_ctypes_scalar": {
+        "mean_us": 20.813,
+        "p50_us": 20.669,
+        "p95_us": 21.334,
+        "p99_us": 25.927,
+        "max_us": 37.7,
+        "max_error_lsb": 1,
+        "over_1_lsb": 0
+      },
+      "C_pyo3_simd": {
+        "mean_us": 7.909,
+        "p50_us": 7.817,
+        "p95_us": 7.988,
+        "p99_us": 12.248,
+        "max_us": 14.855,
+        "max_error_lsb": 1,
+        "over_1_lsb": 0
+      }
+    },
+    "48000": {
+      "A_stock": {
+        "mean_us": 239.17,
+        "p50_us": 234.514,
+        "p95_us": 241.748,
+        "p99_us": 254.575,
+        "max_us": 1692.773,
+        "max_error_lsb": 0,
+        "over_1_lsb": 0
+      },
+      "B1_reused": {
+        "mean_us": 64.976,
+        "p50_us": 64.683,
+        "p95_us": 69.196,
+        "p99_us": 71.031,
+        "max_us": 76.576,
+        "max_error_lsb": 0,
+        "over_1_lsb": 0
+      },
+      "B2_numpy_einsum": {
+        "mean_us": 17.027,
+        "p50_us": 16.922,
+        "p95_us": 17.465,
+        "p99_us": 21.147,
+        "max_us": 23.671,
+        "max_error_lsb": 1,
+        "over_1_lsb": 0
+      },
+      "C_old_ctypes_scalar": {
+        "mean_us": 21.799,
+        "p50_us": 21.691,
+        "p95_us": 22.272,
+        "p99_us": 26.695,
+        "max_us": 31.75,
+        "max_error_lsb": 1,
+        "over_1_lsb": 0
+      },
+      "C_pyo3_simd": {
+        "mean_us": 8.641,
+        "p50_us": 8.581,
+        "p95_us": 8.754,
+        "p99_us": 8.879,
+        "max_us": 15.266,
+        "max_error_lsb": 1,
+        "over_1_lsb": 0
+      }
+    }
+  },
+  "fused_continuous_20ms": {
+    "pcm16_24k_to_16k": {
+      "A_stock_convert": {
+        "mean_us": 259.918,
+        "p50_us": 259.055,
+        "p95_us": 266.716,
+        "p99_us": 272.197,
+        "max_us": 281.634
+      },
+      "B_python_stream": {
+        "mean_us": 50.785,
+        "p50_us": 50.41,
+        "p95_us": 54.436,
+        "p99_us": 56.978,
+        "max_us": 71.478
+      },
+      "C_rust_pyo3_simd_fused": {
+        "mean_us": 6.19,
+        "p50_us": 6.042,
+        "p95_us": 7.38,
+        "p99_us": 8.657,
+        "max_us": 12.887,
+        "max_abs_diff_f32": 3.6e-07,
+        "max_lsb_equiv_i16": 0.0117
+      }
+    },
+    "pcm16_44k1_to_16k": {
+      "A_stock_convert": {
+        "mean_us": 936.748,
+        "p50_us": 909.835,
+        "p95_us": 1007.102,
+        "p99_us": 1021.753,
+        "max_us": 1032.468
+      },
+      "B_python_stream": {
+        "mean_us": 56.685,
+        "p50_us": 56.215,
+        "p95_us": 60.962,
+        "p99_us": 64.467,
+        "max_us": 72.256
+      },
+      "C_rust_pyo3_simd_fused": {
+        "mean_us": 9.025,
+        "p50_us": 8.812,
+        "p95_us": 9.475,
+        "p99_us": 14.313,
+        "max_us": 20.596,
+        "max_abs_diff_f32": 2.4e-07,
+        "max_lsb_equiv_i16": 0.0078
+      }
+    },
+    "g711_ulaw_8k_to_16k": {
+      "A_stock_convert": {
+        "mean_us": 256.683,
+        "p50_us": 255.491,
+        "p95_us": 264.74,
+        "p99_us": 276.949,
+        "max_us": 285.609
+      },
+      "B_python_stream": {
+        "mean_us": 48.832,
+        "p50_us": 45.65,
+        "p95_us": 49.839,
+        "p99_us": 57.413,
+        "max_us": 933.852
+      },
+      "B_python313_no_audioop": {
+        "mean_us": 59.544,
+        "p50_us": 59.108,
+        "p95_us": 63.109,
+        "p99_us": 66.44,
+        "max_us": 77.536
+      },
+      "C_rust_pyo3_simd_fused": {
+        "mean_us": 4.321,
+        "p50_us": 4.295,
+        "p95_us": 4.576,
+        "p99_us": 4.75,
+        "max_us": 7.499,
+        "max_abs_diff_f32": 3.6e-07,
+        "max_lsb_equiv_i16": 0.0117
+      }
+    }
+  },
+  "multithread_gil_44k1": {
+    "1": {
+      "python_blocks_per_s": 17870.6,
+      "python_equiv_streams_50fps": 357.4,
+      "rust_blocks_per_s": 113917.4,
+      "rust_equiv_streams_50fps": 2278.3,
+      "rust_vs_python_speedup": 6.37
+    },
+    "2": {
+      "python_blocks_per_s": 14922.5,
+      "python_equiv_streams_50fps": 298.5,
+      "rust_blocks_per_s": 215570.7,
+      "rust_equiv_streams_50fps": 4311.4,
+      "rust_vs_python_speedup": 14.45
+    },
+    "4": {
+      "python_blocks_per_s": 12413.2,
+      "python_equiv_streams_50fps": 248.3,
+      "rust_blocks_per_s": 400776.7,
+      "rust_equiv_streams_50fps": 8015.5,
+      "rust_vs_python_speedup": 32.29
+    },
+    "8": {
+      "python_blocks_per_s": 12247.6,
+      "python_equiv_streams_50fps": 245.0,
+      "rust_blocks_per_s": 248498.5,
+      "rust_equiv_streams_50fps": 4970.0,
+      "rust_vs_python_speedup": 20.29
+    },
+    "16": {
+      "python_blocks_per_s": 12338.7,
+      "python_equiv_streams_50fps": 246.8,
+      "rust_blocks_per_s": 267172.4,
+      "rust_equiv_streams_50fps": 5343.4,
+      "rust_vs_python_speedup": 21.65
+    }
+  }
+}

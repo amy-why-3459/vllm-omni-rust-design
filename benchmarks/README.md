@@ -1,50 +1,62 @@
-# CPU 微基准 · 2026-12-16
+# 三类场景与 Python 瓶颈实测 · 2026-12-16（v3 重测）
 
-[设计中的实验说明](https://amy-why-3459.github.io/vllm-omni-rust-design/#measurements) · [音频数据](audio.json) · [共享内存数据](shm.json)
+[三类场景与性能证据](https://amy-why-3459.github.io/vllm-omni-rust-design/#paths) · [音频与全双工数据](audio_fair.json) · [全双工单核摸顶数据](duplex_saturation.json) · [视频两跳真卡数据](video_twohop.json) · [离线 Diffusion 数据](offline_diffusion.json)
 
-两项实验使用合成输入，分别隔离固定长度 PCM16 重采样和一个进程边界的主机数组传输。每个配置顺序处理一次完整输入。数据未经过多轮筛选，也没有 GPU 或在线服务负载。单次结果可能受 CPU 频率、缓存和机器负载影响。
+本目录保存初版两项 CPU 微基准（`audio.py`/`audio.json`、`shm.py`/`shm.json`）以及 **2026-12-16 第二轮全场景重测**的完整探针、PyO3 + SIMD Rust crate 与原始 JSON 数据。第二轮实验修正了初版音频探针（`ctypes` 标量循环）和未剔除预热的问题，并直接将三类场景压至真实瓶颈。
 
 ## 环境与复现
 
-- 源码基准为 [vLLM-Omni 1729151118](https://github.com/vllm-project/vllm-omni/commit/1729151118ce95b3afc69bbd3cee8d4f0759d5b9)。
-- Linux x86_64，Intel Xeon Platinum 8480C，Python 3.12.13，NumPy 2.2.6，Rust 1.75.0。使用 CPU 32 和 34，同 NUMA 节点的两个物理核。
-- 在对应 vLLM-Omni 源码根目录执行，先把 `DESIGN` 设为本设计仓库的绝对路径。按机器的可用 CPU 调整编号。共享内存实验需要可用的 `/dev/shm`。
+- 源码基准：[vLLM-Omni `1729151118`](https://github.com/vllm-project/vllm-omni/commit/1729151118ce95b3afc69bbd3cee8d4f0759d5b9)
+- 硬件：Linux x86_64，Intel Xeon Platinum 8480C（AVX-512F / AVX2 / FMA / SHA-NI，224 逻辑核，2 NUMA 节点），NVIDIA L20X（143,771 MiB，驱动 `570.133.20`）
+- 软件：Python 3.12.13，NumPy 2.2.6，PyTorch 2.14.0+cu130，Rust 1.100.1，PyO3 0.24.2（`RUSTFLAGS="-C target-cpu=native"`，`opt-level=3`，`lto="thin"`，`panic="unwind"`）
+
+### 1. 构建 PyO3 + SIMD Rust 探针扩展
 
 ```bash
-export CUDA_VISIBLE_DEVICES=""
-export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-export PRODUCER_CPU=32 CONSUMER_CPU=34
-PROBE="$DESIGN/benchmarks"
-OUT="$(mktemp -d)"
-rustc -O --crate-type cdylib "$PROBE/resample.rs" -o "$OUT/resample.so"
-taskset -c "$PRODUCER_CPU" python -B "$PROBE/audio.py" "$OUT/resample.so" > "$OUT/audio.json"
-python -B "$PROBE/shm.py" > "$OUT/shm.json"
-printf '%s\n' "$OUT"
+cd benchmarks/native
+PYO3_PYTHON=$(which python) RUSTFLAGS="-C target-cpu=native" cargo build --release
+cp target/release/libomni_bench_native.so ../omni_bench_native.so
 ```
 
-## 音频
+### 2. 场景一 · 音频公平对拍、GIL 扩展与全双工 APIServer 单核摸顶
 
-[Python 驱动](audio.py)只加载仓库的重采样实现与实时音频工具。[Rust 探针](resample.rs)为固定大小输入设计，使用 C ABI 和 `ctypes`，调用方提供有效且长度匹配的缓冲区。仅供本地受控实验使用。
+- [`audio_fair.py`](audio_fair.py) → [`audio_fair.json`](audio_fair.json)：
+  - 固定分块 20 ms 重采样公平重测（50 预热 + 500 稳态，剔除预热报 P50/P95/P99）：`A`（现状） vs `B1`（复用） vs `B2`（NumPy `einsum`） vs `C_old`（原 `ctypes` 标量） vs `C_pyo3_simd`（PyO3 + `-C target-cpu=native` 无分支点积）。
+  - 真实连续流入口整链融合（`Base64 + PCM16/G.711 μ-law + 连续流多相 FIR → f32le`），并同步测 Python 3.13 无 `audioop` 纯 NumPy G.711 回退。
+  - 多线程 GIL 竞争扩展（1/2/4/8/16 线程，对比 Python 负扩展与 Rust `py.allow_threads()`）。
+- [`duplex_server.py`](duplex_server.py) + [`duplex_driver.py`](duplex_driver.py) → [`duplex_saturation.json`](duplex_saturation.json)：
+  - 单进程 FastAPI + Uvicorn（固定 1 物理核 CPU 32，关闭 `ws_per_message_deflate`），直接运行 `vllm-omni@1729151118` 真实 `DuplexOutputBuffer`、`DuplexSessionAttachmentRegistry`、`DuplexEventJournal`、`event_guard` 与每 4 秒 `delivery.invalidate` 打断。
+  - 扫描 `C = 16 → 384`，记录 `/proc/<pid>/stat` CPU%、asyncio event-loop lag P50/P99、入/出站交付率、出站间隔 P99 及 `py-spy` 叶子栈归因。
 
-每个输入频率各生成一条 10 秒单声道 PCM16 流，按 500 个独立的 20 ms 块处理。所有路径均输出 16 kHz PCM16。表中的耗时由 `elapsed_ns / 500 / 1000` 得到，计入逐块调用和输出字节构造，排除可复用计划的一次性构建、输入生成与误差校验。
+```bash
+CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  python -B benchmarks/audio_fair.py
+python -B benchmarks/duplex_driver.py
+```
 
-| 标记 | 实现 | 核对方式 |
-|---|---|---|
-| A | 仓库原始逐块重采样入口 | 以此作为独立分块参考 |
-| B1 | 复用滤波器，逐块重置状态 | 每档最大绝对误差为 0 |
-| B2 | 预计算相位、位置和权重，用 NumPy 批量卷积 | 每档最大绝对误差为 1 LSB |
-| C | 复用 B2 的位置和权重，Rust 标量循环 | 每档最大绝对误差为 1 LSB |
+### 3. 场景二 · 实时世界模型真卡两跳视频数据面
 
-B2 与 C 在向量化方式、边界处理和跨语言调用上仍有差异。实际入口可能复用连续流状态，分块长度也可能变化。结果不能直接代表 PyO3、流式重采样或整个全双工服务。
+- [`video_twohop.py`](video_twohop.py) → [`video_twohop.json`](video_twohop.json)：
+  - 在真卡（NVIDIA L20X）+ 3 真实 OS 进程（Worker CPU 32 → Stage CPU 34 → API CPU 36，同 NUMA 0）实测 LingBot `(1, 3, 12, 480, 832)` BF16 → `(12, 480, 832, 3)` `uint8`（13.71 MiB），剔除 10 块预热后统计 50 块稳态 P50/P95/P99。
+  - 对比 `A_current`（现状无 `.contiguous()` + 动态 SHM + `tobytes()` ZMQ）、`B1`（仅 GPU `.contiguous()` + `memoryview`）、`B2`（P0 完整跨跳 SHM 句柄透传）、`B3`（P0 预注册 pinned SHM DMA 直写透传），并附单跳 SHM 剔除预热复测及 PyAV `FragmentedMP4Muxer`（默认 `crf=18` vs `ultrafast+zerolatency`）编码耗时。
 
-## 共享内存
+```bash
+CUDA_VISIBLE_DEVICES=0 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  python -B benchmarks/video_twohop.py
+```
 
-[跨进程驱动](shm.py)使用 AST 提取指定版本的 `_new_shm_array`、`_array_to_shm` 和 `_array_from_shm`，避免引入完整的设备初始化。只走数值数组的默认复制分支。每组连续传 24 个 13.71 MiB 的合成 RGB 块，逐块改变首字节。使用同机 `perf_counter_ns` 记录从生产者写入前到接收者拿到数组或视图的时间。原始间隔记录在 `ready_ns`，按算术平均换算为 `mean_ms`。
+### 4. 场景三 · 离线 Diffusion 超大载荷、浮点帧量化与权重 SHA-256
 
-| JSON 标记 | Python 传输路径 |
-|---|---|
-| A | 逐块创建共享段，经 Pipe 传递句柄，接收端打开、复制和解除命名 |
-| B | 预先映射一个槽，写入后经 Pipe 发序号，接收端复制 |
-| C | 预先映射一个槽，写入后经 Pipe 发序号，接收端只读借用 |
+- [`offline_diffusion.py`](offline_diffusion.py) → [`offline_diffusion.json`](offline_diffusion.json)：
+  - **3A**：100 MiB / 400 MiB 两跳传输（现状动态 SHM + `tobytes()` ZMQ vs 纯 Python 按需 SHM 透传单线程 vs `ThreadPoolExecutor(8)` 分片并行 `torch.copy_`，对齐上游 `#72064`）。
+  - **3B**：Wan 2.2 720p 81 帧 `float32`（854.3 MiB）转 PyAV `gbrp`（`video_api_utils.py#_build_frame` 1/4 线程 vs 零拷贝 PyO3 SIMD 直写平面 1/4 线程 vs GPU 前移量化+D2H，最大像素误差 0）。
+  - **3C**：真实 6.37 GiB 6 分片 `.safetensors`（热缓存）及 `/dev/shm` 4.0 GiB 8 分片上 `store.py` 串行 `_sha256_fd` vs Python `ThreadPoolExecutor(2/4/6/8)` + `hashlib.sha256`。
 
-这里的 A/B/C 只标识三个 Python 配置。每个接收块都在就绪计时结束后读取并验证 CRC32，消费者释放视图并确认后才写下一块。实验排除进程启动、固定槽预分配与映射、校验和 ACK。借用路径将载荷访问留给消费阶段。真实链路的排队、慢消费者、设备搬运、第二跳和编码仍需单独计时。
+```bash
+CUDA_VISIBLE_DEVICES=0 python -B benchmarks/offline_diffusion.py
+```
+
+## 历史初版探针（保留兼容旧链接）
+
+- [`audio.py`](audio.py) / [`resample.rs`](resample.rs) / [`audio.json`](audio.json)：初版 `rustc 1.75.0 -O` + `ctypes` 标量探针（已由 `audio_fair.py` 修正并解释偏差）。
+- [`shm.py`](shm.py) / [`shm.json`](shm.json)：初版 24 块含冷启动单跳 SHM 对照（已由 `video_twohop.py` 补充剔除预热的 P50/P95/P99 与真卡两跳数据）。

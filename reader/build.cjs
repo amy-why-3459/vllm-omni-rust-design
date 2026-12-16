@@ -48,8 +48,10 @@ async function render(){
         const bars = doc.querySelectorAll('.bar-plot-0 rect');
         if(bars.length!==values.length)throw new Error('Expected a single series in '+id);
         bars.forEach((bar,j)=>{
-          if(src.includes('24k NumPy') && j%2)bar.setAttribute('fill','#b76a29');
-          if(src.includes('动态分配并复制'))bar.setAttribute('fill',['#55758d','#26818c','#136f60'][j]);
+          if(src.includes('24k NumPy') && j%2)bar.setAttribute('fill','#136f60');
+          if(src.includes('A · C64(撞墙)'))bar.setAttribute('fill',['#c15a3b','#26818c','#136f60','#26818c','#136f60'][j]);
+          if(src.includes('A · 现状两跳') && values.length===4)bar.setAttribute('fill',['#55758d','#687fb3','#26818c','#136f60'][j]);
+          if(src.includes('400 MiB 离线载荷'))bar.setAttribute('fill',['#55758d','#26818c','#136f60'][j]);
           const label=doc.createElementNS('http://www.w3.org/2000/svg','text');
           const height=Number(bar.getAttribute('height'));
           label.setAttribute('x',Number(bar.getAttribute('x'))+Number(bar.getAttribute('width'))/2);
@@ -74,11 +76,11 @@ function build(diagrams){
   let body = source.replace(/^\*\*阅读入口\*\*.+$/m,'').replace(/<a id="overall"><\/a>\n\n/,'');
   body = body.replace(/^<a id="([^"]+)"><\/a>\n\n(#{2,4}) (.+)$/gm,(_,id,h,title)=>{
     const parts=title.match(/^(\d+(?:\.\d+)*|附录)\.?\s+(.+)/);
-    if(h.length===2 || ['motivation','why-rust','benefits','scale','paths','measurements','shm-results','principles','upstream-model','architecture-1','transport','services','services-4','services-5'].includes(id)){
+    if(h.length===2 || ['motivation','why-rust','benefits','scale','paths','measurements','shm-results','offline-results','principles','upstream-model','architecture-1','transport','services','services-4','services-5'].includes(id)){
       const sign=h.length===2 ? (parts[1]==='附录'?'附':number(parts[1])) : (h.length===4?'·':parts[1]);
       const short={architecture:'总体目标架构',decision:'模块评估矩阵与优先级',modules:'核心模块详细设计',
-        release:'构建、打包与多平台 CI/CD',upstream:'与上游 Rust Frontend 协同',measurements:'实测 · 音频重采样',
-        'shm-results':'实测 · 视频数组传输',paths:'三类场景与性能证据','architecture-1':'Omni 双轨全景',transport:'跨跳 SHM 与防漂移',
+        release:'构建、打包与多平台 CI/CD',upstream:'与上游 Rust Frontend 协同',measurements:'实测 · 音频与 GIL 瓶颈',
+        'shm-results':'实测 · 视频真卡两跳','offline-results':'实测 · 离线 Diffusion',paths:'三类场景与性能证据','architecture-1':'Omni 双轨全景',transport:'跨跳 SHM 与防漂移',
         'services-4':'轻量协调器与路由','services-5':'缓存、内存池与权重'}[id]||parts[2];
       chapterLinks.push('<a'+(h.length>2?' class="sub"':'')+' href="#'+id+'"><span>'+sign+'</span><em>'+md.renderInline(short)+'</em></a>');
     }
