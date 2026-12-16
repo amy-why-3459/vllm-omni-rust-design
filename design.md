@@ -764,7 +764,7 @@ vLLM-Omni 与上游最核心的架构差异不是“需要一套不同的 HTTP �
 
 <a id="fig-12"></a>
 
-**图 20　vLLM-Omni 双轨混合模块架构：上游对齐、调度器归属与 Omni 新增模块**（与图 19 同构的三色标注：绿色实线 = 复用上游已合入 Rust，橙色虚线 = 计划 / 按需 Rust，蓝色 = 保持 Python / GPU；方括号显式标注 `[Omni 新增]` 与 `[复用/对齐上游]`）
+**图 20　vLLM-Omni 双轨混合模块架构（与图 19 上游 vLLM 1:1 前后端同构对照）**（严格按物理进程切分、零重复模块：左列 = 前端接入与多阶段编排进程，右列 = 后端 Stage / Scheduler / Worker 进程；绿色实线 = 复用上游已合入 Rust，橙色虚线 = 计划 / 按需 Rust，蓝色 = 保持 Python / GPU）
 
 ```mermaid
 flowchart TB
@@ -804,7 +804,7 @@ flowchart TB
 |---|---|---|
 | Python 入口与多阶段编排 | CLI、默认单端口 API、`DuplexOrchestrator`、Multi-Stage DAG、轻量 `spawn` 协调器、线程池权重校验 | 依赖模型插件与多阶段业务策略；启动期一次裁决入口模式 |
 | Python Stage 与 Worker | `StageEngineCore`、AR / Diffusion 调度主体、PyTorch 模型、GPU `.contiguous()`、流与设备事件、Stage 句柄透传 | 538,562 行模型层依赖动态图与设备后端；Stage 不解包像素 |
-| 轨道 B · 进程内 Rust（`unwind`） | 仅实测打满 Python 后的极少数自闭环 CPU 热点（如融合音频 SIMD、离线浮点帧、独立 `WorldKV` 检索） | 纯核心 crate + 薄 PyO3 绑定；零 Python 引用；不覆写宿主 allocator |
+| 轨道 B · 进程内 Rust（`unwind`） | 仅实测打满 Python 后的极少数自闭环 CPU 热点（如融合音频 SIMD、按需评估的独立 `WorldKV` 检索） | 纯核心 crate + 薄 PyO3 绑定；零 Python 引用；不覆写宿主 allocator |
 | 轨道 A · 单端口前端扩展（`abort`） | 基于上游 `vllm-cmd` / `Server::router_extension` 的单一监听二进制，复用上游文本、`vllm-shm-object-storage` 与 `/v1/realtime` 底座 | 避免额外 HTTP/WS 代理跳数，与上游 `#74449` / `#72769` 生命周期完全一致 |
 | 原生设备与传输库 | CUDA Graph、Triton、C++ 算子、厂商 RDMA、OpenSSL（`hashlib`）与硬件编解码器 | 保留成熟生态，不把设备运行时塞进通用 CPU 包 |
 

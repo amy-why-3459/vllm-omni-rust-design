@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="660" viewBox="0 0 1280 660" role="img" aria-labelledby="title desc">
-<title id="title">vLLM-Omni 双轨混合模块架构：上游对齐、调度器归属与 Omni 新增模块</title>
-<desc id="desc">与上游 vLLM 模块图同构的三色分层架构，显式区分复用/对齐上游的模块与 vLLM-Omni 新增模块，并清晰标出 AR 调度器跟踪上游 #72882/#66862 去继承适配与 Diffusion 调度器永久保留纯 Python。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="620" viewBox="0 0 1280 620" role="img" aria-labelledby="title desc">
+<title id="title">vLLM-Omni 双轨混合模块架构（与上游 vLLM 1:1 前后端同构对照）</title>
+<desc id="desc">严格按物理进程切分并与上游 vLLM 图 1:1 同构：左列为前端接入与多阶段编排进程（默认单主 Python + 轨道 B 融合音频，可选轨道 A 单端口扩展，复用上游前端与 SHM 底座），右列为后端 Stage、Scheduler 与 Worker 执行进程（AR 调度对齐上游 #72882/#66862，Diffusion 调度与视频/离线/权重校验保持 Python/GPU，后端轨道 B 仅预留 WorldKV）。</desc>
 <defs>
   <marker id="arr-gray" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
     <path fill="#536b80" d="M0 0L7 3.5L0 7Z"/>
@@ -21,161 +21,165 @@
     .grp-hd { font-size: 14px; font-weight: 700; }
     .grp-sub { font-size: 11.5px; fill: #5e7487; }
     .m-rs-hd { font-size: 13px; font-weight: 700; fill: #0d4b40; text-anchor: middle; }
-    .m-rs-sub { font-size: 11px; fill: #25685b; text-anchor: middle; }
-    .m-wip-hd { font-size: 12.5px; font-weight: 700; fill: #854607; text-anchor: middle; }
+    .m-rs-sub { font-size: 10.8px; fill: #25685b; text-anchor: middle; }
+    .m-wip-hd { font-size: 12.8px; font-weight: 700; fill: #854607; text-anchor: middle; }
     .m-wip-sub { font-size: 10.8px; fill: #9c5b14; text-anchor: middle; }
     .m-py-hd { font-size: 13px; font-weight: 700; fill: #15436e; text-anchor: middle; }
     .m-py-sub { font-size: 10.8px; fill: #35638d; text-anchor: middle; }
-    .m-hw-hd { font-size: 13px; font-weight: 700; fill: #1e3a5f; text-anchor: middle; }
-    .m-hw-sub { font-size: 11px; fill: #4a6277; text-anchor: middle; }
     .bus-tx { font-size: 11px; font-weight: 700; text-anchor: middle; }
     .leg-tx { font-size: 12px; font-weight: 600; fill: #243b50; }
   </style>
 </defs>
 
-<rect width="1280" height="660" rx="14" fill="#ffffff"/>
+<rect width="1280" height="620" rx="14" fill="#ffffff"/>
 
 <!-- Title -->
-<text class="title" x="640" y="34">vLLM-Omni 双轨混合模块架构：上游对齐与 Omni 新增模块（2026-12-16）</text>
-<text class="sub" x="640" y="54">颜色区分语言与状态（复用已合入 Rust · 计划/按需 Rust · 保持 Python/GPU）· 标签区分 [Omni 新增] 与 [复用/对齐上游]</text>
+<text class="title" x="640" y="34">vLLM-Omni 双轨混合模块架构（与上游 vLLM 1:1 前后端对照）</text>
+<text class="sub" x="640" y="54">左列 = 前端接入与多阶段编排进程 · 右列 = 后端 Stage / Scheduler / Worker 进程 · 零重复块 · 标明 [Omni 新增] 与 [复用/对齐上游]</text>
 
-<!-- ==================== TOP ROW: LAUNCHER (PY) & TRACK A (OMNI ADDED WIP RUST) ==================== -->
+<!-- ==================== TOP ROW (1:1 ALIGNED WITH UPSTREAM.SVG) ==================== -->
+<!-- Top Left: Python Startup Selector -->
 <rect x="28" y="72" width="560" height="58" rx="10" fill="#e8f3fe" stroke="#3b82c4" stroke-width="1.6"/>
-<text class="m-py-hd" x="308" y="97">[对齐上游] 客户端接入与启动期一次性裁决（单端口）</text>
-<text class="m-py-sub" x="308" y="117">语音 / 实时视频 / 离线 / 文本 · 适配 #72769 auto 插件回退 · 强制模式 fail-closed</text>
+<text class="m-py-hd" x="308" y="96">[对齐上游] Python 启动与单端口裁决（frontend_selection.py）</text>
+<text class="m-py-sub" x="308" y="116">适配 #72769 auto 插件回退 · --dry-run 探针 · 强制模式 fail-closed · 禁止另起 omni-gateway</text>
 
+<!-- Top Right: Track A Single-Port Rust Extension -->
 <rect x="692" y="72" width="560" height="58" rx="10" fill="#fff4e0" stroke="#d97706" stroke-width="1.7" stroke-dasharray="6,3"/>
-<text class="m-wip-hd" x="972" y="97">[Omni 新增] 轨道 A · vllm-omni-rs 单端口前端扩展（P2 · panic="abort"）</text>
-<text class="m-wip-sub" x="972" y="117">rust-frontend/ · 编译组合上游 #74449 + 新增 omni-wire-schema · &gt;300 路/核触发</text>
+<text class="m-wip-hd" x="972" y="96">[Omni 新增] 轨道 A · vllm-omni-rs 单端口前端扩展（P2 · panic="abort"）</text>
+<text class="m-wip-sub" x="972" y="116">rust-frontend/ · 编译组合上游 #74449 + 新增 omni-wire-schema · 仅 &gt;300 路/核时启用</text>
 
-<!-- Top Arrows -->
+<!-- Top Arrows (exact same pattern as upstream.svg!) -->
 <path d="M308 130 V156" stroke="#536b80" stroke-width="1.8" fill="none" marker-end="url(#arr-gray)"/>
-<path d="M588 101 H688" stroke="#c26a0a" stroke-width="1.8" stroke-dasharray="5,3" fill="none" marker-end="url(#arr-wip)"/>
-<text class="m-wip-sub" x="640" y="93">启动期二选一</text>
-<path d="M972 130 V156" stroke="#c26a0a" stroke-width="1.8" stroke-dasharray="5,3" fill="none" marker-end="url(#arr-wip)"/>
+<path d="M692 101 H640 V226 H592" stroke="#c26a0a" stroke-width="1.8" stroke-dasharray="5,3" fill="none" marker-end="url(#arr-wip)"/>
+<text class="m-wip-sub" x="640" y="92">启动期二选一</text>
 
-<!-- ==================== LEFT DOMAIN: OMNI PYTHON / GPU MAIN PATH ==================== -->
-<rect x="28" y="160" width="560" height="426" rx="12" fill="#f6faff" stroke="#9cc0e2" stroke-width="1.5"/>
-<text class="grp-hd" x="46" y="185" fill="#15436e">默认请求与多阶段主路径（保持为 Python / GPU）</text>
-<text class="grp-sub" x="434" y="185">P0 优先全部收口</text>
+<!-- ==================== LEFT DOMAIN: FRONTEND & MULTI-STAGE ORCHESTRATION PROCESS ==================== -->
+<rect x="28" y="160" width="560" height="388" rx="12" fill="#f7fbfa" stroke="#9ec9bf" stroke-width="1.5"/>
+<text class="grp-hd" x="46" y="185" fill="#10263b">前端接入与多阶段编排进程（APIServer）</text>
+<text class="grp-sub" x="352" y="185">单主原子区 · 可选轨道 A / 轨道 B</text>
 
-<!-- L1: Single-Owner Python API + Omni Added Audio PyO3 -->
-<rect x="46" y="200" width="330" height="54" rx="8" fill="#e8f3fe" stroke="#3b82c4" stroke-width="1.5"/>
-<text class="m-py-hd" x="211" y="223">[Omni 新增] Python 单主 API 入口</text>
-<text class="m-py-sub" x="211" y="242">全双工协议 · journal 去重 JSON · 原子 event_guard</text>
+<!-- L1: Upstream Frontend Base (Merged Rust) + Omni Single-Owner API (Python) -->
+<rect x="46" y="200" width="234" height="56" rx="8" fill="#e3f6ef" stroke="#168773" stroke-width="1.5"/>
+<text class="m-rs-hd" x="163" y="223">[复用上游] vllm-cmd/server</text>
+<text class="m-rs-sub" x="163" y="242">标准文本 · #43774 路由钩子</text>
 
-<rect x="388" y="200" width="182" height="54" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.4" stroke-dasharray="5,3"/>
-<text class="m-wip-hd" x="479" y="222">[Omni 新增] 融合音频</text>
-<text class="m-wip-sub" x="479" y="241">omni-audio-py · P1 已过关</text>
+<rect x="292" y="200" width="278" height="56" rx="8" fill="#e8f3fe" stroke="#3b82c4" stroke-width="1.5"/>
+<text class="m-py-hd" x="431" y="223">[Omni 新增] Python 单主 API</text>
+<text class="m-py-sub" x="431" y="242">全双工协议 · journal 去重 · event_guard</text>
 
-<path d="M211 254 V268" stroke="#536b80" stroke-width="1.6" fill="none" marker-end="url(#arr-gray)"/>
+<!-- Arrow L1 -> L2 -->
+<path d="M360 256 V270" stroke="#c26a0a" stroke-width="1.5" stroke-dasharray="4,2" fill="none" marker-end="url(#arr-wip)"/>
+<path d="M505 256 V270" stroke="#536b80" stroke-width="1.5" fill="none" marker-end="url(#arr-gray)"/>
+<path d="M163 256 V338" stroke="#536b80" stroke-width="1.5" fill="none" marker-end="url(#arr-gray)"/>
 
-<!-- L2: Multi-Stage DAG Orchestrator + P0 Lightweight Control Plane -->
-<rect x="46" y="272" width="330" height="52" rx="8" fill="#e8f3fe" stroke="#3b82c4" stroke-width="1.5"/>
-<text class="m-py-hd" x="211" y="294">[Omni 新增] 多阶段编排（Multi-Stage DAG）</text>
-<text class="m-py-sub" x="211" y="313">Thinker→Talker→Code2Wav / DiT→VAE</text>
+<!-- L2: Frontend Track B Audio PyO3 (Omni Added P1) + PyAV/NVENC Encode (Python) -->
+<rect x="184" y="272" width="246" height="54" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.5" stroke-dasharray="5,3"/>
+<text class="m-wip-hd" x="307" y="294">[Omni 新增] 轨道 B · omni-audio</text>
+<text class="m-wip-sub" x="307" y="313">P1 已过关 · PyO3+SIMD · 145→300 路</text>
 
-<rect x="388" y="272" width="182" height="52" rx="8" fill="#eef6ff" stroke="#3b82c4" stroke-width="1.3" stroke-dasharray="5,3"/>
-<text class="m-py-hd" x="479" y="294" style="font-size:12px">[Omni 优化] 轻量控制面</text>
-<text class="m-py-sub" x="479" y="313">spawn 协调 · bisect 池</text>
+<rect x="440" y="272" width="130" height="54" rx="8" fill="#eef6ff" stroke="#3b82c4" stroke-width="1.3" stroke-dasharray="5,3"/>
+<text class="m-py-hd" x="505" y="294" style="font-size:12px">PyAV / NVENC</text>
+<text class="m-py-sub" x="505" y="313">fMP4 编码+release()</text>
 
-<path d="M211 324 V338" stroke="#536b80" stroke-width="1.6" fill="none" marker-end="url(#arr-gray)"/>
+<path d="M307 326 V338" stroke="#536b80" stroke-width="1.5" fill="none" marker-end="url(#arr-gray)"/>
 
-<!-- L3: EXPLICIT STAGE & SCHEDULER LAYER -->
-<rect x="46" y="342" width="330" height="72" rx="8" fill="#e8f3fe" stroke="#2563eb" stroke-width="1.8"/>
-<text class="m-py-hd" x="211" y="363">Python Stage &amp; Scheduler（调度 + 透传）</text>
-<text class="m-py-sub" x="211" y="382">• AR 调度 (OmniARScheduler · 当前继承上游)</text>
-<text class="m-py-sub" x="211" y="400">• Diffusion 调度 (独立留 Python) · 透传 64B 句柄</text>
+<!-- L3: Multi-Stage DAG Orchestrator + Lightweight Control Plane (Omni Added/Optimized Python) -->
+<rect x="46" y="340" width="326" height="54" rx="8" fill="#e8f3fe" stroke="#3b82c4" stroke-width="1.5"/>
+<text class="m-py-hd" x="209" y="362">[Omni 新增] Multi-Stage DAG 编排</text>
+<text class="m-py-sub" x="209" y="381">Thinker→Talker→Code2Wav · DiT→VAE</text>
 
-<rect x="388" y="342" width="182" height="72" rx="8" fill="#eef6ff" stroke="#3b82c4" stroke-width="1.3" stroke-dasharray="5,3"/>
-<text class="m-py-hd" x="479" y="368" style="font-size:12px">[Omni 优化] 离线大载荷</text>
-<text class="m-py-sub" x="479" y="388">按需 SHM 透传</text>
-<text class="m-py-sub" x="479" y="404">对齐 #72064 8T copy_</text>
+<rect x="384" y="340" width="186" height="54" rx="8" fill="#eef6ff" stroke="#3b82c4" stroke-width="1.3" stroke-dasharray="5,3"/>
+<text class="m-py-hd" x="477" y="362" style="font-size:12px">[Omni 优化] 轻量控制面</text>
+<text class="m-py-sub" x="477" y="381">spawn 协调 · bisect 池 (止损)</text>
 
-<path d="M211 414 V428" stroke="#536b80" stroke-width="1.6" fill="none" marker-end="url(#arr-gray)"/>
+<path d="M209 394 V408" stroke="#536b80" stroke-width="1.5" fill="none" marker-end="url(#arr-gray)"/>
 
-<!-- L4: Python Worker + Omni Added WorldKV -->
-<rect x="46" y="432" width="330" height="60" rx="8" fill="#e8f3fe" stroke="#3b82c4" stroke-width="1.5"/>
-<text class="m-py-hd" x="211" y="455">Python Worker（538k 行多模态模型层）</text>
-<text class="m-py-sub" x="211" y="476">GPU .contiguous() · Pinned DMA · 线程池 SHA-256</text>
+<!-- L4: Control Client (Aligned with upstream L4) -->
+<rect x="46" y="410" width="524" height="48" rx="8" fill="#e3f6ef" stroke="#168773" stroke-width="1.5"/>
+<text class="m-rs-hd" x="308" y="431">[复用/对齐上游] ZMQ / Msgpack 引擎客户端</text>
+<text class="m-rs-sub" x="308" y="449">发控制帧与 64B SHM 句柄 · omni-wire-schema 防 #68343 漂移</text>
 
-<rect x="388" y="432" width="182" height="60" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.4" stroke-dasharray="5,3"/>
-<text class="m-wip-hd" x="479" y="456">[Omni 新增] WorldKV</text>
-<text class="m-wip-sub" x="479" y="476">P2 · 独立按需评估</text>
+<!-- L5: Reusable Data-Plane Row (EXACT SAME POSITION AS UPSTREAM.SVG!) -->
+<rect x="46" y="472" width="286" height="60" rx="8" fill="#d4f3e7" stroke="#0f766e" stroke-width="1.7"/>
+<text class="m-rs-hd" x="189" y="497">[对齐上游] vllm-shm-object-storage</text>
+<text class="m-rs-sub" x="189" y="517">跨两跳环形 SHM · 显式 release() · 满池回退</text>
 
-<path d="M211 492 V506" stroke="#536b80" stroke-width="1.6" fill="none" marker-end="url(#arr-gray)"/>
+<rect x="344" y="472" width="226" height="60" rx="8" fill="#d4f3e7" stroke="#0f766e" stroke-width="1.7"/>
+<text class="m-rs-hd" x="457" y="497">[复用上游] vllm-mm-cache</text>
+<text class="m-rs-sub" x="457" y="517">多模态主机缓存 · 兼容 macOS</text>
 
-<!-- L5: Device Runtime -->
-<rect x="46" y="510" width="524" height="58" rx="8" fill="#eef2f6" stroke="#7c93a8" stroke-width="1.4"/>
-<text class="m-hw-hd" x="308" y="534">设备运行时与成熟原生库（不重复造轮子）</text>
-<text class="m-hw-sub" x="308" y="555">PyTorch · CUDA Graph · Triton · OpenSSL（hashlib）· PyAV / NVENC</text>
+<!-- ==================== CENTER IPC BRIDGE (EXACT SAME AS UPSTREAM.SVG!) ==================== -->
+<path d="M590 434 H688" stroke="#536b80" stroke-width="2" fill="none" marker-start="url(#arr-gray-bi)" marker-end="url(#arr-gray)"/>
+<rect x="602" y="398" width="76" height="28" rx="5" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
+<text class="bus-tx" x="640" y="416" fill="#1e3a5f">ZMQ + 句柄</text>
 
-<!-- ==================== CENTER CROSS-BOUNDARY BRIDGES ==================== -->
-<!-- Top bridge: Routing / FFI -->
-<path d="M590 256 H688" stroke="#536b80" stroke-width="2" fill="none" marker-start="url(#arr-gray-bi)" marker-end="url(#arr-gray)"/>
-<rect x="604" y="222" width="72" height="26" rx="5" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
-<text class="bus-tx" x="640" y="239" fill="#1e3a5f">路由 / FFI</text>
+<path d="M590 502 H688" stroke="#147a67" stroke-width="2" stroke-dasharray="5,3" fill="none" marker-start="url(#arr-rs)" marker-end="url(#arr-rs)"/>
+<rect x="602" y="466" width="76" height="28" rx="5" fill="#e3f6ef" stroke="#168773" stroke-width="1"/>
+<text class="bus-tx" x="640" y="484" fill="#0d4b40">跨跳 SHM</text>
 
-<!-- Mid bridge: Scheduler / KV Alignment with Upstream -->
-<path d="M590 378 H688" stroke="#c26a0a" stroke-width="2" stroke-dasharray="5,3" fill="none" marker-start="url(#arr-wip)" marker-end="url(#arr-wip)"/>
-<rect x="598" y="344" width="84" height="26" rx="5" fill="#fff4e0" stroke="#d97706" stroke-width="1"/>
-<text class="bus-tx" x="640" y="361" fill="#854607">调度 / KV 对齐</text>
+<!-- ==================== RIGHT DOMAIN: BACKEND STAGE / SCHEDULER / WORKER PROCESS ==================== -->
+<rect x="692" y="160" width="560" height="388" rx="12" fill="#f6faff" stroke="#9cc0e2" stroke-width="1.5"/>
+<text class="grp-hd" x="710" y="185" fill="#15436e">后端多阶段执行进程（Stage / Scheduler / Worker）</text>
+<text class="grp-sub" x="1084" y="185">模型与调度主体留 Python</text>
 
-<!-- Bottom bridge: Cross-Hop SHM -->
-<path d="M590 462 H688" stroke="#147a67" stroke-width="2" stroke-dasharray="5,3" fill="none" marker-start="url(#arr-rs)" marker-end="url(#arr-rs)"/>
-<rect x="602" y="428" width="76" height="26" rx="5" fill="#e3f6ef" stroke="#168773" stroke-width="1"/>
-<text class="bus-tx" x="640" y="445" fill="#0d4b40">跨跳 SHM</text>
+<!-- Right Row 1: EXPLICIT SCHEDULER LAYER (AR vs Diffusion side by side!) -->
+<rect x="710" y="200" width="256" height="62" rx="8" fill="#e8f3fe" stroke="#2563eb" stroke-width="1.7"/>
+<text class="m-py-hd" x="838" y="222">AR Stage &amp; Scheduler</text>
+<text class="m-py-sub" x="838" y="240">OmniARScheduler（继承上游）</text>
+<text class="m-py-sub" x="838" y="255">逐步解耦，随 #72882/#66862 适配</text>
 
-<!-- ==================== RIGHT DOMAIN: UPSTREAM ALIGNMENT + OMNI ADDED RUST + STOP-LOSS ==================== -->
-<rect x="692" y="160" width="560" height="426" rx="12" fill="#fcfdfd" stroke="#b6cad8" stroke-width="1.5"/>
-<text class="grp-hd" x="710" y="185" fill="#10263b">上游对齐复用  +  Omni 新增双轨 Rust  +  止损边界</text>
+<rect x="978" y="200" width="256" height="62" rx="8" fill="#e8f3fe" stroke="#3b82c4" stroke-width="1.5"/>
+<text class="m-py-hd" x="1106" y="222">[Omni 新增] Diffusion Stage</text>
+<text class="m-py-sub" x="1106" y="240">Diffusion Scheduler（永久留 Python）</text>
+<text class="m-py-sub" x="1106" y="255">仅透传 64B 句柄 · 消除 tobytes()</text>
 
-<!-- Band 1: Reused Upstream Merged Rust (Green Solid) -->
-<rect x="710" y="200" width="524" height="104" rx="10" fill="#f2fbf7" stroke="#168773" stroke-width="1.5"/>
-<text class="grp-hd" x="726" y="222" fill="#0d4b40" style="font-size:13px">复用上游已合入 Rust 底座（不重复造轮子）</text>
+<!-- Right Row 2: Worker & Device Runtime -->
+<rect x="710" y="272" width="524" height="48" rx="8" fill="#e8f3fe" stroke="#3b82c4" stroke-width="1.5"/>
+<text class="m-py-hd" x="972" y="293">Python Worker（538k 行多模态模型）+ PyTorch / CUDA / Triton</text>
+<text class="m-py-sub" x="972" y="311">GPU 侧 .contiguous() · Pinned DMA · 设备事件异步重叠</text>
 
-<rect x="726" y="234" width="238" height="58" rx="8" fill="#e3f6ef" stroke="#168773" stroke-width="1.4"/>
-<text class="m-rs-hd" x="845" y="258">[复用上游] vllm-cmd / server</text>
-<text class="m-rs-sub" x="845" y="278">标准文本直连 · #43774 路由钩子</text>
+<!-- Right Row 3: 3 Compact P0 Python Optimization & Stop-Loss Cards (EXACT SAME SPOT AS UPSTREAM SHM CARDS!) -->
+<rect x="710" y="328" width="166" height="54" rx="8" fill="#eef6ff" stroke="#3b82c4" stroke-width="1.3" stroke-dasharray="5,3"/>
+<text class="m-py-hd" x="793" y="350" style="font-size:12px">[P0 止损] 视频两跳</text>
+<text class="m-py-sub" x="793" y="369">透传 0.61–2.81ms (58×)</text>
 
-<rect x="974" y="234" width="244" height="58" rx="8" fill="#d4f3e7" stroke="#0f766e" stroke-width="1.5"/>
-<text class="m-rs-hd" x="1096" y="258">[对齐上游] shm-object-storage</text>
-<text class="m-rs-sub" x="1096" y="278">单写多读环形 SHM + vllm-mm-cache</text>
+<rect x="889" y="328" width="166" height="54" rx="8" fill="#eef6ff" stroke="#3b82c4" stroke-width="1.3" stroke-dasharray="5,3"/>
+<text class="m-py-hd" x="972" y="350" style="font-size:12px">[P0 止损] 离线大载荷</text>
+<text class="m-py-sub" x="972" y="369">8T copy_ (17.7×) · GPU量化</text>
 
-<!-- Band 2: Track B & Scheduler Alignment (Orange Dashed) -->
-<rect x="710" y="316" width="524" height="180" rx="10" fill="#fffaf0" stroke="#d97706" stroke-width="1.5" stroke-dasharray="6,3"/>
-<text class="grp-hd" x="726" y="338" fill="#854607" style="font-size:13px">轨道 B 进程内 Rust（rust-native/ · unwind）与上游调度对齐</text>
+<rect x="1068" y="328" width="166" height="54" rx="8" fill="#eef6ff" stroke="#3b82c4" stroke-width="1.3" stroke-dasharray="5,3"/>
+<text class="m-py-hd" x="1151" y="350" style="font-size:12px">[P0 止损] 权重校验</text>
+<text class="m-py-sub" x="1151" y="369">线程池 SHA256 (8.4GB/s)</text>
 
-<!-- Omni Added P1: Audio -->
-<rect x="726" y="350" width="492" height="54" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.5" stroke-dasharray="5,3"/>
-<text class="m-wip-hd" x="972" y="372">[Omni 新增] omni-audio-core + omni-audio-py（P1 · 已过门槛）</text>
-<text class="m-wip-sub" x="972" y="392">Base64 + G.711 + 连续流 SIMD · 6.3–13.8× · 单核 145→300 路</text>
+<!-- Down arrow into Backend Track B -->
+<path d="M972 382 V402" stroke="#c26a0a" stroke-width="1.7" stroke-dasharray="4,2" fill="none" marker-end="url(#arr-wip)"/>
+<text class="m-wip-sub" x="1086" y="396">进程内 PyO3 · panic = "unwind"</text>
 
-<!-- Bottom Row of Band 2: Left = Align Upstream AR Scheduler/KV, Right = Omni Added WorldKV -->
-<rect x="726" y="414" width="248" height="68" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.4" stroke-dasharray="5,3"/>
-<text class="m-wip-hd" x="850" y="436">[对齐上游] AR Scheduler / KV</text>
-<text class="m-wip-sub" x="850" y="454">跟踪 #72882 (Rust KV) / #66862</text>
-<text class="m-wip-sub" x="850" y="471">去继承化适配复用 · 不自研重写</text>
+<!-- Right Bottom: Backend Track B (EXACT SAME SPOT AS UPSTREAM TRACK B!) -->
+<rect x="710" y="405" width="524" height="127" rx="10" fill="#fffaf0" stroke="#d97706" stroke-width="1.5" stroke-dasharray="6,3"/>
+<text class="grp-hd" x="726" y="427" fill="#854607" style="font-size:13px">后端轨道 B · 对齐上游 Rust 内核 + Omni 按需扩展（unwind）</text>
 
-<rect x="984" y="414" width="234" height="68" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.4" stroke-dasharray="5,3"/>
-<text class="m-wip-hd" x="1101" y="436">[Omni 新增] omni-worldkv</text>
-<text class="m-wip-sub" x="1101" y="454">P2 独立候选（纯核 + 薄 PyO3）</text>
-<text class="m-wip-sub" x="1101" y="471">与 PrefixCache 解耦 · 按需立项</text>
+<rect x="726" y="438" width="248" height="82" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.4" stroke-dasharray="5,3"/>
+<text class="m-wip-hd" x="850" y="460">[对齐上游] Rust KV / Scheduler</text>
+<text class="m-wip-sub" x="850" y="480">跟踪 #72882 (vllm-kv-cache)</text>
+<text class="m-wip-sub" x="850" y="497">&amp; #66862 (rust_core) 去继承复用</text>
+<text class="m-wip-sub" x="850" y="512">Omni 不自研离散前缀/AR调度</text>
 
-<!-- Band 3: Empirically Stopped / Kept in Python (Blue Dashed) -->
-<rect x="710" y="508" width="524" height="62" rx="10" fill="#eef6ff" stroke="#3b82c4" stroke-width="1.5" stroke-dasharray="5,3"/>
-<text class="m-py-hd" x="972" y="532" style="font-size:12.5px">实测止损 · 永久留在 Python / GPU（不立项 Rust）</text>
-<text class="m-py-sub" x="972" y="553">Diffusion 调度器 · 视频两跳 SHM (0.61ms) · 浮点帧 · SHA-256 (8.4GB/s) · 协调器 · 独立网关</text>
+<rect x="984" y="438" width="234" height="82" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.4" stroke-dasharray="5,3"/>
+<text class="m-wip-hd" x="1101" y="460">[Omni 新增] omni-worldkv</text>
+<text class="m-wip-sub" x="1101" y="480">P2 独立候选（纯核 + 薄 PyO3）</text>
+<text class="m-wip-sub" x="1101" y="497">连续位姿检索 · 与 PrefixCache 解耦</text>
+<text class="m-wip-sub" x="1101" y="512">仅长时检索受限时按需立项</text>
 
-<!-- ==================== BOTTOM 3-COLOR LEGEND (MATCHES UPSTREAM.SVG) ==================== -->
-<rect x="28" y="602" width="1224" height="42" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<!-- ==================== BOTTOM 3-COLOR LEGEND (IDENTICAL TO UPSTREAM.SVG!) ==================== -->
+<rect x="28" y="564" width="1224" height="42" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
 
-<rect x="52" y="614" width="22" height="18" rx="4" fill="#e3f6ef" stroke="#168773" stroke-width="1.6"/>
-<text class="leg-tx" x="84" y="628">复用上游已合入 Rust</text>
+<rect x="52" y="576" width="22" height="18" rx="4" fill="#e3f6ef" stroke="#168773" stroke-width="1.6"/>
+<text class="leg-tx" x="84" y="590">复用 / 对齐上游已合入 Rust</text>
 
-<rect x="292" y="614" width="22" height="18" rx="4" fill="#fff4e0" stroke="#d97706" stroke-width="1.6" stroke-dasharray="4,2"/>
-<text class="leg-tx" x="324" y="628">计划 / 按需 Rust（标明 [Omni 新增] vs [对齐上游]）</text>
+<rect x="336" y="576" width="22" height="18" rx="4" fill="#fff4e0" stroke="#d97706" stroke-width="1.6" stroke-dasharray="4,2"/>
+<text class="leg-tx" x="368" y="590">计划 / 按需 Rust（含 [Omni 新增] 与 [对齐上游]）</text>
 
-<rect x="752" y="614" width="22" height="18" rx="4" fill="#e8f3fe" stroke="#3b82c4" stroke-width="1.6"/>
-<text class="leg-tx" x="784" y="628">保持 Python / GPU（虚线蓝 = P0 优化与实测止损）</text>
+<rect x="786" y="576" width="22" height="18" rx="4" fill="#e8f3fe" stroke="#3b82c4" stroke-width="1.6"/>
+<text class="leg-tx" x="818" y="590">保持 Python / GPU（虚线蓝 = P0 优化与实测止损）</text>
 </svg>
