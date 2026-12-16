@@ -2,7 +2,7 @@
 
 **架构设计稿 · 2026-12-16（v4 · 对齐主仓双轨终态架构与三类场景实测）**　｜　Omni 基准 `1729151118`　｜　对齐上游 vLLM 主干（含 `#72769` / `#74449` / `#66862` / `#72875` / `vllm-shm-object-storage`）
 
-模型完成一次推理，用户还要等多久才能听到下一段音频、看到下一组画面？这段等待取决于 CPU 处理、进程间传输、调度控制面与客户端消费速度。本设计以 **[图 15（上游 vLLM 双轨架构）](#fig-30)** 与 **[图 16（vLLM-Omni 终极目标架构）](#overall)** 为核心蓝图，系统划定 Python、Rust 与设备原生库的长期边界，并给出基于实测 ROI 的分阶段演进路线。
+模型完成一次推理，用户还要等多久才能听到下一段音频、看到下一组画面？这段等待取决于 CPU 处理、进程间传输、调度控制面与客户端消费速度。本设计以 **[图 6（上游 vLLM 双轨架构）](#fig-30)** 与 **[图 7（vLLM-Omni 终极目标架构）](#overall)** 为核心蓝图，系统划定 Python、Rust 与设备原生库的长期边界，并给出基于实测 ROI 的分阶段演进路线。
 
 **总体方案（终态一致 + 分阶段演进）**　为与上游 vLLM 终态保持架构一致性并彻底消除多阶段流水线（AR + Diffusion）的 Python 控制面割裂与 GIL 尾延迟，**终极目标架构收敛为“除 `Python Worker & Model Runner`（538k 行多模态模型 + 设备原生库）与薄启动插件入口外，其余控制面与数据面全 Rust 物理双轨”**：① **轨道 A（`rust-frontend/`，`panic = "abort"`）** 直接编译组合上游 `vllm-cmd/server/chat/text/llm/client/shm/mm-cache`，并在同一单端口二进制内叠加 Omni 新增的多模态路由、媒体流管线、`Multi-Stage DAG` 编排、全双工单主状态机与集群协调器（不另起独立代理 `omni-gateway`）；② **轨道 B（`rust-native/`，`panic = "unwind"`）** 在后端统一接管控制内核——AR 侧直接复用上游 `#66862`（`rust_core` 调度）与 `#72882`（`vllm-kv-cache`）去继承适配，Omni 新增 `omni-diffusion-scheduler`、`omni-worldkv`、`omni-stage-connector` 与 `omni-audio`，通过薄 PyO3 / 句柄驱动底部 `Python Worker & Model Runner`。工程落地坚持实证排序：**P0 先用纯 Python / GPU 收口立拿 58× / 17.7× 即时收益 → P1 落地已过实测门槛的 `omni-audio` → P2 对齐上游 `#74449/#66862/#72882` 装配前端与后端核心 → P3 终态收口统一 Diffusion 调度、跨阶段连接控制面与协调器**。
 
@@ -34,9 +34,9 @@
 
 | Python / CPython 痛点 | 底层机理 | vLLM-Omni 实测与源码证据 | 能否在纯 Python 内彻底绕开？ |
 |---|---|---|---|
-| **1. GIL 导致 CPU 密集多路“负扩展”** | CPython 全局解释器锁令多线程字节码与小临时对象创建互斥争抢，线程越多反而越慢 | 44.1 kHz 连续流音频入口用 `ThreadPoolExecutor`：**2 线程吞吐倒退 16.5%，4 线程倒退 30.5%**（`17.9k → 12.4k blocks/s`），而 Rust PyO3 释放 GIL 后 4 线程达 **`32.3×`**（[1.4.7](#measurements)） | **不能**（除非切多进程承担 IPC/状态分裂税，或下沉至释放 GIL 的原生扩展） |
-| **2. 单核 `asyncio` 事件循环天花板与雪崩** | WebSocket 收发、JSON 编解码、会话状态机与日志全挤在单一事件循环线程；一旦逼近 90% CPU 无法借用空闲核，微小同步阻塞即引发全量连接掉音雪崩 | 单核全双工摸顶（[1.4.6](#duplex-saturation)）：即使做完 P0 连续流缓存，`C=192` 仍打满 `97.8%` 撞墙（lag P99 `81.0 ms`）；卸载音频后，`C=320` 依然被 **JSON (42.6%) + WS (21.4%) + `asyncio` (21.4%)** 封顶在 ~300 路/核 | **局部缓解后仍有绝对上限**（单核约 300 路；突破需多 Worker 亲和路由或轨道 A 原生事件循环） |
-| **3. 高频小块的解释器分发与临时对象税** | 即使核心计算落在 NumPy/C，每个 20 ms 块仍需反复穿过解释器并分配多个短生命周期 `bytes` / `ndarray` / `dict`，放大 CPU 与 GC/RSS 抖动 | 128 路 × 50 Hz = 6,400 次/秒音频入站下，优化后 Python 连续流仍吃掉单核 **54–55% CPU**；Python 3.13 移除 `audioop` 后 G.711 退回纯 NumPy 多轮临时数组分配，单块再增 **+22%**（[1.4.7](#measurements)） | **难以消除**（需整链融合成单次原生零分配调用，即轨道 B `omni-audio-core`） |
+| **1. GIL 导致 CPU 密集多路“负扩展”** | CPython 全局解释器锁令多线程字节码与小临时对象创建互斥争抢，线程越多反而越慢 | 44.1 kHz 连续流音频入口用 `ThreadPoolExecutor`：**2 线程吞吐倒退 16.5%，4 线程倒退 30.5%**（`17.9k → 12.4k blocks/s`），而 Rust PyO3 释放 GIL 后 4 线程达 **`32.3×`**（[1.4.1](#measurements)） | **不能**（除非切多进程承担 IPC/状态分裂税，或下沉至释放 GIL 的原生扩展） |
+| **2. 单核 `asyncio` 事件循环天花板与雪崩** | WebSocket 收发、JSON 编解码、会话状态机与日志全挤在单一事件循环线程；一旦逼近 90% CPU 无法借用空闲核，微小同步阻塞即引发全量连接掉音雪崩 | 单核全双工摸顶（[1.4.1](#duplex-saturation)）：即使做完 P0 连续流缓存，`C=192` 仍打满 `97.8%` 撞墙（lag P99 `81.0 ms`）；卸载音频后，`C=320` 依然被 **JSON (42.6%) + WS (21.4%) + `asyncio` (21.4%)** 封顶在 ~300 路/核 | **局部缓解后仍有绝对上限**（单核约 300 路；突破需多 Worker 亲和路由或轨道 A 原生事件循环） |
+| **3. 高频小块的解释器分发与临时对象税** | 即使核心计算落在 NumPy/C，每个 20 ms 块仍需反复穿过解释器并分配多个短生命周期 `bytes` / `ndarray` / `dict`，放大 CPU 与 GC/RSS 抖动 | 128 路 × 50 Hz = 6,400 次/秒音频入站下，优化后 Python 连续流仍吃掉单核 **54–55% CPU**；Python 3.13 移除 `audioop` 后 G.711 退回纯 NumPy 多轮临时数组分配，单块再增 **+22%**（[1.4.1](#measurements)） | **难以消除**（需整链融合成单次原生零分配调用，即轨道 B `omni-audio-core`） |
 | **4. 缺乏编译期所有权与确定性析构（RAII）** | 依赖引用计数与延迟 GC（`__del__`），在异常 traceback 栈帧捕获、协程取消或循环引用时回收时机不可控；无法编译期约束“只读借用”与“写者覆写”互斥 | 一旦从一次性 SHM 升级为有限容量的复用环形池，沿用现有 `_SharedMemoryLease.__del__`（[`ipc.py#L49`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/ipc.py#L49)）会钉死槽位导致死锁 | **靠工程契约规避**（改为显式 `release()` / `on_consumed` 回调 + 按需溢出回退，不靠 GC） |
 | **5. 多进程绕开 GIL 带来的跨进程拷贝与 `fork` 税** | 为规避 GIL 拆成 `API / Coordinator / Stage / Worker` 多进程，引发 `fork` 与 CUDA/ZMQ 冲突、重导入沉重依赖栈、大载荷跨跳序列化复制及会话状态难共享 | LingBot 13.71 MiB 经两跳拷贝现状耗时 **`35.63 ms`**、400 MiB 离线载荷高达 **`1305 ms`**；协调器 `runtime.py#L66` 因 `spawn` 重导入被迫用不安全的 `fork` | **可以基本解决**（GPU `.contiguous()` + 跨两跳 SHM 透传压至 **`0.61–2.81 ms`**；轻量 `zmq`-only `spawn` 协调器） |
 
@@ -46,7 +46,7 @@
 
 ### 1.2 为什么选择 Rust 重构？
 
-参考上游 vLLM 的双轨演进实践（见 **[图 15](#fig-30)**：前端 [`vllm-rs`](https://github.com/vllm-project/vllm/tree/main/rust) 与后端内核 [`#72875`](https://github.com/vllm-project/vllm/issues/72875) / [`#66862`](https://github.com/vllm-project/vllm/pull/66862)），Rust 在 vLLM-Omni 中承担三类不可替代的价值——**打破 CPU/GIL 天花板**、**原生编译复用上游底座**、以及**终态统一 AR 与 Diffusion 控制面**：
+参考上游 vLLM 的双轨演进实践（见 **[图 6](#fig-30)**：前端 [`vllm-rs`](https://github.com/vllm-project/vllm/tree/main/rust) 与后端内核 [`#72875`](https://github.com/vllm-project/vllm/issues/72875) / [`#66862`](https://github.com/vllm-project/vllm/pull/66862)），Rust 在 vLLM-Omni 中承担三类不可替代的价值——**打破 CPU/GIL 天花板**、**原生编译复用上游底座**、以及**终态统一 AR 与 Diffusion 控制面**：
 
 - **进程内整层控制内核与自闭环热点（轨道 B）**　必须把整段热点或整层状态机收进 Rust（无高频逐元素 FFI 穿越、无 Python 镜像可变状态），在输入独占或只读时释放 GIL。上游早期 [`#40459`](https://github.com/vllm-project/vllm/pull/40459) 只用 PyO3 包 `BlockPool` 却把上层协调留在 Python，最终因 FFI 碎片调用被整层下沉的 `#72875` / `#66862` 取代。遵循这一范式，Omni 短期先用几十行 Python/GPU 修复拿走即时收益（P0），再按实测过关顺序将 `omni-audio`（P1）、上游 AR 调度/`vllm-kv-cache` 适配与 `omni-worldkv`（P2）以及 `omni-diffusion-scheduler`/`omni-stage-connector`（P3 终态）整层迁入轨道 B，让后端控制面与主仓彻底统一。
 - **与上游 `vllm-rs` 同构的单端口前端与多阶段编排（轨道 A）**　上游已在 2026-12-15 通过 [`#72769`](https://github.com/vllm-project/vllm/pull/72769) 将 `VLLM_USE_RUST_FRONTEND` 默认值切为 `auto`，并正在通过 [`#74422`](https://github.com/vllm-project/vllm/pull/74422) / [`#74449`](https://github.com/vllm-project/vllm/issues/74449) 暴露 `Server::router_extension` 单端口扩展入口，且主干已内置 [`vllm-shm-object-storage`](https://github.com/vllm-project/vllm/tree/main/rust/src/shm-object-storage)、[`vllm-mm-cache`](https://github.com/vllm-project/vllm/tree/main/rust/src/mm-cache) 以及推进中的 `/v1/realtime`（[`#53452`](https://github.com/vllm-project/vllm/issues/53452)）和可插拔多模态处理器（[`#73214`](https://github.com/vllm-project/vllm/pull/73214)）。选用 Rust 才能把上游前端与 Omni 的多模态路由、`Multi-Stage DAG` 编排和集群协调编译进同一个单端口二进制 `vllm-omni-rs`，彻底消除额外代理跳数。
@@ -57,9 +57,9 @@
 | 纯 Python / NumPy / PyTorch / 成熟 C 媒体库 | **P0 即时止损基线**（GPU 连续化、句柄透传、音频缓存、多线程 `hashlib`/`copy_`）与**永久执行层**（`Worker & Model Runner` + 设备库） | 解释器对象分配、高并发 `asyncio` 调度上限与跨语言控制面割裂仍存在 |
 | Cython 或 C++ 扩展 | 已有 C/C++ 设备驱动、自定义 GPU/RDMA 算子 | 特定构建链、ABI、手动内存管理与多平台测试 |
 | 独立代理服务（如自建 Go / Tokio 网关） | 无状态边缘 L7 代理（**本方案明确放弃**） | 额外网络跳数、端口治理、跨进程打断状态脑裂，与上游 `#74449` 单监听方向冲突 |
-| **双轨全 Rust 控制面（轨道 A + 轨道 B）** | **终极目标架构（见图 16）**：复用上游已合入/进行中 Rust 底座，Omni 增量补齐多阶段编排、媒体流、Diffusion 调度、WorldKV 与连接控制面 | 双 Workspace 构建（`abort` vs `unwind`）、Schema 防漂移门禁、差分 fuzzing 与上游同步成本 |
+| **双轨全 Rust 控制面（轨道 A + 轨道 B）** | **终极目标架构（见图 7）**：复用上游已合入/进行中 Rust 底座，Omni 增量补齐多阶段编排、媒体流、Diffusion 调度、WorldKV 与连接控制面 | 双 Workspace 构建（`abort` vs `unwind`）、Schema 防漂移门禁、差分 fuzzing 与上游同步成本 |
 
-实测（第 1.4 节）用于回答**“先做哪一层 ROI 最高（P0→P1→P2→P3 排序）”**，而双轨全 Rust 架构（第 3 章图 15/16）用于回答**“系统演进到终态如何与主仓保持一致、彻底消除控制面语言割裂”**。
+实测（第 1.4 节）用于回答**“先做哪一层 ROI 最高（P0→P1→P2→P3 排序）”**，而双轨全 Rust 架构（第 3 章图 6/7）用于回答**“系统演进到终态如何与主仓保持一致、彻底消除控制面语言割裂”**。
 
 <a id="benefits"></a>
 
@@ -90,7 +90,7 @@ vLLM-Omni 的端到端重构收益由两部分叠加构成：**直接复用的�
 
 #### 1.3.3 vLLM-Omni 自身三类场景实测收益
 
-| 场景与热路径 | 实测收益（详见 [1.4.6–1.4.9](#paths-4)） | 阶段归属（详见 [2.1](#decision-4) / [3.2](#architecture-1)） |
+| 场景与热路径 | 实测收益（详见 [1.4.1–1.4.3](#paths)） | 阶段归属（详见 [2.1](#decision-4) / [3.2](#architecture-1)） |
 |---|---|---|
 | **实时世界模型 · 视频两跳** | 真卡两跳（13.71 MiB）：现状 A `35.63 ms` → 纯 Python/GPU 透传 `B2` **`2.81 ms`（12.7×）**，锁页直写 `B3` **`0.61 ms`（58.1×）**；PyAV `libx264` 占 `45.6–401.7 ms` | **P0** 先拿 58×；**P2/P3** 复用扩展 `vllm-shm-object-storage` + 新增 `omni-diffusion-scheduler` / `omni-worldkv` |
 | **全双工语音 · 音频与并发** | PyO3+SIMD 连续流整链融合相对优化 Python 提速 **`6.3–13.8×`**（4T GIL 压测 **`32.3×`**）；单核上限 `A(~45)` → `B(~145)` → `C_audio(~300)` 路（C128 CPU `85.0% → 42.7%`） | **P0** 音频缓存 + `journal` 去重；**P1** 首个 Rust 模块 `omni-audio-core`；**P2** 并入 `omni-media-pipeline` |
@@ -101,190 +101,19 @@ vLLM-Omni 的端到端重构收益由两部分叠加构成：**直接复用的�
 
 <a id="paths"></a>
 
-### 1.4 全双工基线与三类场景的瓶颈分析
+### 1.4 三类场景瓶颈与实测证据
 
-先确认系统允许的并发方式和数据实际走过的进程，再用历史采样与本轮对照判断哪些问题应先用纯 Python / GPU 修复、哪些才需要进入 Rust 候选评估。[直接查看本轮实测结果](#measurements)。
+以下按**全双工语音、实时世界模型、离线 Diffusion**三大场景逐一呈现「源码痛点 → 实测证据与回放 → 架构拍板」。全部实测均基于 `vllm-omni@1729151118`（Python 3.12.13、NumPy 2.2.6、PyTorch 2.14.0+cu130、Rust 1.100.1 / PyO3 0.24.2 `-C target-cpu=native`），剔除预热报告 P50/P95/P99，复现脚本与原始 JSON 均归档于 [`benchmarks/README.md`](https://github.com/amy-why-3459/vllm-omni-rust-design/blob/main/benchmarks/README.md)。
 
-<a id="workloads-2"></a>
+<a id="measurements"></a>
 
-#### 1.4.1 世界模型可以同时做什么
+#### 1.4.1 全双工语音：单核并发摸顶、融合音频与 GIL 压测
 
-下表限定于仓库所列部署方案。Stepwise 指一个请求持续产生多个块，Tick 指一次请求推进一个块。一个 rollout 是从开始到结束的一段连续生成。
-
-| 能力 | 当前证据 | 对评估的影响 |
-|---|---|---|
-| 同时接入多个 WebSocket | [视频处理器](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/entrypoints/openai/serving_video_output_stream.py#L171)为每条连接创建状态和队列 | 建立连接不能证明后台已开始生成 |
-| 同时保留两份会话状态 | [LingBot](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/models/lingbot_world/pipeline.py#L887) 与 [ABot](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/models/abot_world/pipeline_abot_world.py#L619) 声明上限为 2，实际还受可用显存限制 | 可以验证状态隔离、内存占用与交替执行 |
-| 同一副本执行两个 Paged KV 请求 | [初始化](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/experimental/ar_diffusion/runner.py#L263)限制 `max_num_seqs=1`，[逐步执行](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/experimental/ar_diffusion/runner.py#L763)再次检查 | 单副本 Stepwise 按单路生成验收，后续请求可能排队 |
-| 同一请求使用多张卡 | 例如 [Hy-Nomas AR](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/deploy/hy_nomas_ar.yaml#L8) 使用两卡序列并行，仍配置一个请求；另需考虑多卡 DP 并发（[multiproc_executor.py#L539](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/executor/multiproc_executor.py#L539)） | 单请求并行度与用户并发数分别报告，传输层不能锁死单写者 |
-| 多副本与多种 KV 后端 | [Tick Consumer](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/experimental/ar_diffusion/consumer.py#L112)要求一个副本。[Noisy KV](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/experimental/ar_diffusion/runner.py#L702)有独立批处理分支 | 限制按入口和后端说明，不能推广到所有 Diffusion 模型 |
-| 实时视频压测 | [realtime-video CLI](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/entrypoints/cli/benchmark/cli_args.py#L688)要求 `--max-concurrency 1` | 多实例实验需另设流量发生器，并记录每路实际出块时间 |
-
-<a id="fig-3"></a>
-
-**图 1　两个客户端接入同一个 Stepwise 副本时的典型顺序**（假定请求均被接收，未发生取消或抢占）
-
-```mermaid
-sequenceDiagram
-    participant A as 客户端 A
-    participant S as 调度器
-    participant W as 单副本 Runner
-    participant B as 客户端 B
-    A->>S: 开始生成 A
-    S->>W: 运行 A 的 rollout
-    W-->>A: 经服务端返回 A0
-    B->>S: B 已连接并提交
-    Note over S,W: 当前唯一运行名额仍由 A 占用
-    W-->>A: A1、A2 等后续块
-    W-->>S: A 结束并释放名额
-    S->>W: 调度 B
-    W-->>B: 经服务端返回 B0
-```
-
-[调度器](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/sched/base_scheduler.py#L214)优先调度运行中的请求，再按剩余容量从等待队列取请求。[LingBot Stepwise 配置](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/deploy/lingbot_world_v2_stepwise.yaml#L15)和 [ABot 配置](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/deploy/abot_world_stepwise.yaml#L16)均只给一个运行名额。曾验证的 `A0 → B0 → A1 → B1` 交替执行证明了会话隔离，不能据此承诺两路同时实时出块。
-
-<a id="workloads-3"></a>
-
-#### 1.4.2 同一个模型也要区分部署配置
-
-<a id="fig-4"></a>
-
-**图 2　ABot 历史记录中的解码器差异**（H200 单卡，BF16，512 × 832，单位 ms，数值越低越快）
-
-```mermaid
-xychart-beta
-    title "ABot Stepwise 历史 CPU 就绪时间"
-    x-axis ["Wan 首块", "TAE 首块", "Wan 稳态", "TAE 稳态"]
-    y-axis "毫秒" 0 --> 950
-    bar [606.3, 870.7, 611.9, 295.3]
-```
-
-[2026-09-21 的 ABot 记录](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/recipes/ACVLab/ABot-World.md#L264)中，完整 Wan 解码器首块为 606.3 ms，稳态中位数为 611.9 ms。TAEW2.2 首块为 870.7 ms，稳态为 295.3 ms。换用轻量解码器后，首块更慢、稳态更快。这是历史 CPU 就绪口径，不能代替当前版本的客户端到达时间，更不能据此估算 IPC 占比。
-
-[WorldKV](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/models/lingbot_world/pipeline.py#L670)也要单列。当前 LingBot Stepwise 配置未设置 `model_config.worldkv`。开启检索时需记录 `bank_bytes`、检索帧数、注意力并行方式及回访轨迹。Hy-Nomas 回滚和 Cosmos3 多传感器处理各自建立用例，避免把几个模型的可选功能合并成一条默认路径。
-
-<a id="paths-1"></a>
-
-#### 1.4.3 世界模型的两次进程间传输与两个立即可修的拷贝点
-
-下面以 LingBot 的 `/v1/realtime/video`、常规像素输出、独立 Diffusion Stage 子进程和多进程 Worker 为例。核对源码后可以看到，在动任何 Rust 代码之前，路径上已有**两处高成本冗余拷贝**：一是 Worker 在 GPU 上 `.permute()` 后未 `.contiguous()`，落主机后在 CPU 上逐通道拷贝 14 MiB；二是 Stage 不消费像素却把数组从 SHM 读出后，又在第二跳经 `arr.tobytes()` 整块拷贝进 ZMQ。
-
-<a id="fig-5"></a>
-
-**图 3　LingBot 单块视频的现状拷贝点与透传目标**（蓝色为设备侧，橙色为现状拷贝热点，绿色为目标跨跳透传路径）
-
-```mermaid
-flowchart TB
-    A["Worker · DiT 与 VAE"] --> B["设备侧量化 uint8（补 .contiguous() 免 CPU 交织）"]
-    B --> C["D2H 到主机缓冲区"]
-    C --> D["第一跳 · 写入共享区，发小句柄"]
-    D --> E["Stage · 仅透传句柄，不解包像素"]
-    E -.->|现状瓶颈：tobytes + ZMQ 整块拷贝| F["第二跳 · 元数据 + 句柄经 ZMQ 转发"]
-    D -.->|目标：跨两跳直达消费端| G["API 进程 · 校验句柄、编码封装并显式释放"]
-    F --> G
-    G --> H["WebSocket 发送，客户端接收"]
-    classDef device fill:#ddecfb,stroke:#3974a3,color:#123b60
-    classDef hop fill:#fff0d9,stroke:#bd7825,color:#693e10
-    classDef pass fill:#d9f1eb,stroke:#167966,color:#103c35
-    class A,B device
-    class D,F hop
-    class E,G pass
-```
-
-| 路段 | 当前源码行为 | 优化结论（实测见 [1.4.8](#shm-results)） |
-|---|---|---|
-| 解码与设备搬运 | [`_uint8_frames`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/models/lingbot_world/pipeline.py#L361-L378) 在 GPU `.permute(1,2,3,0)` 后**未调 `.contiguous()`** 即 `.cpu().numpy()`，导致 CPU 逐通道交织拷贝 14 MiB | **P0 GPU 修复**：GPU 侧补 `.contiguous()`，直接消灭一次完整 14 MiB CPU 读写拷贝 |
-| Worker → Stage（第一跳） | [`payload.video`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/models/lingbot_world/pipeline.py#L2417) 经 [`_ndarray_to_shm`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/ipc.py#L370) 动态建段，[接收时复制](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/ipc.py#L103)后释放 | 必须两跳整体设计，否则第二跳整块复制会抵消第一跳借用收益 |
-| Stage → 编排进程（第二跳） | [StageDiffusionProc](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/stage_diffusion_proc.py#L484) 经 [`_encode_ndarray`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/distributed/omni_connectors/utils/serialization.py#L109-L118) 调 `arr.tobytes()` 整块过 ZMQ 至 [StageDiffusionClient](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/stage_diffusion_client.py#L223) | **P0 首要改造**：去除 `arr.tobytes()`，改为 **Stage 原样透传 64B SHM 句柄直达编码端**（实测总就绪 `35.63 → 0.61–2.81 ms`） |
-| 封装与显式释放 | [流式编码器](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/entrypoints/openai/video_api_utils.py#L1057)已具备 [`on_consumed`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/utils/media_utils.py#L29-L43) / [`release_streaming_output`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/stage_diffusion_proc.py#L625) 显式释放钩子 | 编码结束显式 `release()` 归还槽位（生命周期设计详见 [4.1.2](#transport-2)） |
-
-<a id="paths-2"></a>
-
-#### 1.4.4 大于 1 MB 的对象到底走哪条路
-
-<a id="fig-6"></a>
-
-**图 4　现有 `diffusion/ipc.py` 的简化分支**（仅展示支持的数组和张量）
-
-```mermaid
-flowchart TB
-    A["数值数组或 Tensor"] --> B{"超过阈值？"}
-    B -->|否| C["内联，必要时先转 CPU"]
-    B -->|是| D{"可注册直写？"}
-    D -->|普通数组或其他张量| E["普通主机路径，必要时 D2H"]
-    D -->|已启用且满足全部条件| I["注册 SHM 并由设备写入"]
-    E --> F["复制到普通 SHM"]
-    F --> J["接收端复制后释放映射"]
-    I --> K["接收端借用视图，保留映射"]
-    classDef active fill:#dcf3e9,stroke:#218169,color:#164b3b
-    classDef option fill:#fff1d3,stroke:#b78120,color:#583e12
-    class E,F,J active
-    class I,K option
-```
-
-- **阈值与注册直写**：[IPC 常量](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/ipc.py#L35)按 1 MiB 分流；`enable_registered_shm`（[`data.py#L965`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/data.py#L965) / [`diffusion_worker.py#L1995`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/worker/diffusion_worker.py#L1995)）默认关闭且常规 [Stepwise 同步返回](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/worker/diffusion_worker.py#L1948)未启用。
-- **异步重叠与协议统一**：[异步输出](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/docs/design/feature/async_diffusion_output.md)中已与下一次计算重叠的搬运不重复计为延迟节省；跨 Stage 的 [SharedMemoryConnector](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/distributed/omni_connectors/connectors/shm_connector.py#L300) 与 Worker 通道协议当前割裂，终态统一对齐上游 `vllm-shm-object-storage`（详见 [4.1](#transport)）。
-- **租约回收边界**：现有 `_SharedMemoryLease.__del__`（[`ipc.py#L49`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/ipc.py#L49)）仅因一次性 `unlink` 才不死锁；一旦切入有限容量复用池必须改用显式 `release()`。
-
-<a id="paths-3"></a>
-
-#### 1.4.5 离线 Diffusion 的统计边界
-
-离线图像、完整视频与分阶段 DiT/VAE 的载荷区间在 100–600 MB，需分离统计冷启动、热态生成与后台异步重叠：
-
-<a id="fig-7"></a>
-
-**图 5　端到端等待时间与后台工作如何重叠**（示意顺序，各段宽度没有时间含义）
-
-```mermaid
-sequenceDiagram
-    participant G as GPU Worker
-    participant O as 输出线程
-    participant S as Stage
-    participant A as API
-    G->>O: 请求 A 计算完成，交付完成事件
-    par 设备可以继续工作
-        G->>G: 若可调度则计算 B
-    and 主机继续处理 A
-        O->>O: 等待事件并搬运、打包
-        O-->>S: A 的输出就绪
-        S-->>A: 传递 A 的结果
-        A->>A: 转换、编码和封装
-    end
-```
-
-源码排查锁定三处典型热点：[`store.py#L877`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/host_weight_runtime/filesystem/store.py#L877) 串行校验大权重 SHA-256（P0 改线程池并行释放 GIL 即可打满带宽，终态并入 `omni-host-runtime` 统一调度）、[Base64 参考视频解码](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/entrypoints/openai/video_api_utils.py#L355)与[浮点帧平面转换](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/entrypoints/openai/video_api_utils.py#L729)。三项实测详见 [1.4.9](#offline-results)。
-
-<a id="paths-4"></a>
-
-#### 1.4.6 全双工语音基线与单核并发摸顶压测
-
-历史 MiniCPM-o 4.5 实验采用 16 路实时会话、单卡、CUDA MPS、[部署配置](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/deploy/minicpmo_4_5.yaml)，已移除历史张量反复拼接及 WebSocket deflate 干扰。
-
-**原基线局限**　该 16 路历史样本存在本质的决策局限：**APIServer 仅消耗 `42.6%` 单核 CPU，根本尚未打到 Python 前端瓶颈**，无法据此判断多卡共享单入口（C64–C256）时的真实天花板。
-
-| 进程 | CPU 占用 | 60 s RSS 增量 | 20 s 内 GIL 持有 / 等待 |
-|---|---:|---:|---:|
-| APIServer 与编排 | 42.6% | 20.8 MiB | 4103 / 665 ms |
-| Stage 0 · Thinker | 85.5% | 289.7 MiB | 6311 / 887 ms |
-| Stage 1 · Talker | 43.7% | 118.1 MiB | 3760 / 2011 ms |
-| Stage 2 · Code2Wav 两个副本 | 16.5% / 17.0% | 79.7 / 26.3 MiB | 2533–2751 / 167–185 ms |
-
-<a id="fig-8"></a>
-
-**图 6　16 路语音各进程 CPU 占用**（单卡 `/proc` 采样 62 s，APIServer 远未打满）
-
-```mermaid
-xychart-beta
-    title "CPU 占用 · 16 路单卡基线"
-    x-axis ["API", "Thinker", "Talker", "Wav 0", "Wav 1"]
-    y-axis "百分比" 0 --> 100
-    bar [42.6, 85.5, 43.7, 16.5, 17]
-```
+**1. 16 路单卡基线与架构反推**　在 MiniCPM-o 4.5 单卡 16 路实测中（[部署配置](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/deploy/minicpmo_4_5.yaml)，GPU Busy 65.9%、`audio_rtf = 0.99`），APIServer 仅占 **42.6% CPU**（Stage 0 Thinker 85.5%、Stage 1 Talker 43.7%、Stage 2 Code2Wav 16.5% / 17.0%；Stage 0 未开启[已有增量 Fbank](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/model_executor/models/minicpmo_4_5/duplex/stage0.py#L346)），尚远未打满前端。但该基线的 `py-spy` 叶子栈（**图 1**）给出了关键反推：**编排与状态处理占 50.0%、`asyncio` 占 18.4%，而 WebSocket / JSON / Base64 仅占 15.8%**——单独拆出独立网络代理 `omni-gateway` 会新增 IPC 唤醒并破坏同进程原子打断，反而可能总 CPU 不降反升。
 
 <a id="fig-9"></a>
 
-**图 7　16 路 APIServer 的 304 个采样点**（`py-spy` 12 s，100 Hz，按该进程样本数计算）
+**图 1　16 路 APIServer 的 304 个采样点**（`py-spy` 12 s，100 Hz，反推为何绝不拆独立 `omni-gateway`）
 
 ```mermaid
 pie showData
@@ -296,43 +125,23 @@ pie showData
     "ZMQ 与序列化" : 20
 ```
 
-**对架构拆分的关键反推**　图 7 恰恰说明了为什么**不应把 WebSocket 单独拆成独立代理 `omni-gateway`**：编排与状态处理占 **50.0%**，`asyncio` 占 **18.4%**，而 WebSocket / JSON / Base64 仅占 **15.8%**（其中 Base64 占 30 样本 ≈ 9.9%）。如果只把这 15.8% 拆进独立 Rust 进程，占 50% 的编排仍留在 Python，Python 编排进程依然要在每个音频块上被新增的 UDS/TCP IPC 唤醒，极可能出现**总 CPU 不降反升**，同时打断原进程内的原子失效保护。
-
-- Stage 0 的 741 个样本中，设备执行与模型封装 317 个，采样路径 282 个，音频特征提取 102 个，调度器 38 个，IPC 2 个。该配置未启用[已有增量 Fbank](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/model_executor/models/minicpmo_4_5/duplex/stage0.py#L346)。
-- Stage 1 热点涉及采样与小算子发射。Stage 2 的大量样本处于轮询或等待。等待占比不能直接折算为加速空间。
-- 20 s GPU Busy 为 65.90%（CUPTI 时间并集），NVML 均值为 65.23%，`audio_rtf` 为 0.99。GPU 空闲受实时节拍、阶段依赖和模型行为影响，不能全归因于 GIL。`audio_rtf` 与 `busy_rtf` 分开报告。
-
 <a id="duplex-saturation"></a>
 
-**本轮新增 · 全双工 APIServer 单核并发摸顶压测（真正打到 Python 瓶颈）**　为剥离 GPU 算力上限、直接测出 Python 前端在何处撞墙，我们在实测中将单进程 `FastAPI + Uvicorn` 固定在 **1 个物理核（关闭 `ws_per_message_deflate` 排除 zlib 干扰）**，直接加载 `vllm-omni@1729151118` 真实的 `DuplexOutputBuffer`、`DuplexSessionAttachmentRegistry`、`DuplexEventJournal`、`event_guard` 与每 4 秒 `delivery.invalidate` 打断逻辑，在独立核上运行客户端施加 **50 Hz 入站（20 ms 24 kHz PCM16 Base64 → 16 kHz f32le）+ 4 Hz 出站（250 ms，48 kB PCM → 64 kB Base64 JSON + 序列 ACK）**，2 s 预热 + 8 s 稳态采样，逐档从 `C=16` 拉到 `C=384`（[`duplex_server.py`](https://github.com/amy-why-3459/vllm-omni-rust-design/blob/main/benchmarks/duplex_server.py) · [`duplex_saturation.json`](https://github.com/amy-why-3459/vllm-omni-rust-design/blob/main/benchmarks/duplex_saturation.json)）：
+**2. 单核 APIServer 并发摸顶压测（`C=16 → 384`）**　为直接测出 Python 前端在多卡共享单入口时的真实天花板，我们将单进程 `FastAPI + Uvicorn` 固定在 **1 个物理核**（关闭 `ws_per_message_deflate`），加载真实的 `DuplexOutputBuffer`、`DuplexEventJournal`、`event_guard` 与每 4 s `delivery.invalidate` 打断逻辑，独立核施加 **50 Hz 入站（20 ms 24 kHz PCM16 Base64 → 16 kHz f32le）+ 4 Hz 出站（250 ms，48 kB PCM → 64 kB Base64 JSON + ACK）**，2 s 预热 + 8 s 稳态采样（[`duplex_server.py`](https://github.com/amy-why-3459/vllm-omni-rust-design/blob/main/benchmarks/duplex_server.py) · [`duplex_saturation.json`](https://github.com/amy-why-3459/vllm-omni-rust-design/blob/main/benchmarks/duplex_saturation.json)）：
 
 | 并发会话数 | A · 现状 Python（逐块重建滤波器） | B · P0 Python（连续流缓存） | C_audio · B + Rust PyO3/SIMD 融合音频 |
 |---:|---|---|---|
 | **C=16** | CPU `32.6%` · lag P99 `1.1 ms` · 100% 交付 | CPU **`13.1%`** · lag P99 `1.0 ms` · 100% 交付 | CPU **`6.1%`** · lag P99 `1.3 ms` · 100% 交付 |
 | **C=32** | CPU `68.2%` · lag P99 `1.4 ms` · 100% 交付 | CPU **`24.7%`** · lag P99 `0.8 ms` · 100% 交付 | CPU **`11.6%`** · lag P99 `1.0 ms` · 100% 交付 |
-| **C=64** | **CPU `99.5%` 撞墙** · lag P99 `92.9 ms` · 出站掉至 `79.5%`（间隔 P99 `626 ms`） | CPU **`45.4%`** · lag P99 `0.9 ms` · 99.9% 交付 | CPU **`22.2%`** · lag P99 `0.9 ms` · 100% 交付 |
-| **C=128** | （C96 已崩溃：出站仅 `28.3%`，间隔 P99 `1225 ms`） | CPU **`85.0%`** · lag P99 `1.5 ms` · 100% 交付 | CPU **`42.7%`**（腰斩）· lag P99 `1.3 ms` · 100% 交付 |
-| **C=192** | — | **CPU `97.8%` 撞墙** · lag P99 `81.0 ms` · 出站掉至 `80.2%`（间隔 P99 `612 ms`） | CPU **`62.1%`** · lag P99 `2.1 ms` · 99.9% 交付 |
-| **C=256** | — | **CPU `99.6%` 雪崩** · lag P99 `589 ms` · 出站掉至 `38.5%` | CPU **`80.8%`** · lag P99 `7.5 ms` · 99.9% 交付 |
-| **C=320** | — | — | **CPU `95.6%` 临界** · lag P99 `13.0 ms` · 99.2% 交付 |
-| **C=384** | — | — | **CPU `99.3%` 撞墙** · lag P99 `52.8 ms` · 出站掉至 `90.7%` |
+| **C=64** | **CPU `99.5%` 撞墙** · lag P99 `92.9 ms` · 出站 `79.5%` | CPU **`45.4%`** · lag P99 `0.9 ms` · 99.9% 交付 | CPU **`22.2%`** · lag P99 `0.9 ms` · 100% 交付 |
+| **C=128** | （C96 崩溃：出站 `28.3%`，间隔 P99 `1225 ms`） | CPU **`85.0%`** · lag P99 `1.5 ms` · 100% 交付 | CPU **`42.7%`**（腰斩）· lag P99 `1.3 ms` · 100% 交付 |
+| **C=192** | — | **CPU `97.8%` 撞墙** · lag P99 `81.0 ms` · 出站 `80.2%` | CPU **`62.1%`** · lag P99 `2.1 ms` · 99.9% 交付 |
+| **C=256 / 320 / 384** | — | C256 **`99.6%` 雪崩**（出站 `38.5%`） | C256 **`80.8%`** · C320 **`95.6%` 临界** · C384 **`99.3%` 撞墙** |
 | **单核稳态上限** | **~45 路** | **~145 路（P0 提速 3.2×）** | **~300 路（相对 B 再翻倍 2.1×）** |
-
-<a id="fig-32"></a>
-
-**图 8　单核全双工 APIServer 在 C64 与 C128 下的 CPU 占用对比**（`ws_per_message_deflate=False`，单位 %，越低越充裕）
-
-```mermaid
-xychart-beta
-    title "单核 APIServer CPU 占用（%）"
-    x-axis ["A · C64(撞墙)", "B · C64", "C · C64", "B · C128", "C · C128"]
-    y-axis "CPU 占用（%）" 0 --> 110
-    bar [99.5, 45.4, 22.2, 85.0, 42.7]
-```
 
 <a id="fig-34"></a>
 
-**图 9　全双工语音高并发（C=128 单核）Python 痛点与重构后流水线回放**（上区为现状音频/双次 JSON/事件循环饱和掉音痛点，中轴为四阶段改造契约，下区为 P0 + 轨道 B 融合后的低占用平稳回放；独立高清 SVG 渲染）
+**图 2　全双工语音高并发（C=128 单核）Python 痛点与重构后流水线回放**（上区为现状音频/双次 JSON/事件循环饱和掉音痛点，中轴为四阶段改造契约，下区为 P0 + 轨道 B 融合后的低占用平稳回放；独立高清 SVG 渲染）
 
 ```mermaid
 flowchart TB
@@ -345,38 +154,27 @@ flowchart TB
     Before -->|"P0 连续流 + journal 去重 + P1 PyO3 融合"| After
 ```
 
-**撞墙点 `py-spy` 叶子栈归因（回答“Python 到底死在哪”）**：
+**撞墙点 `py-spy` 叶子栈归因**：
 
 | 撞墙配置（100 Hz 叶子栈采样） | 音频 Base64 + 重采样 | JSON 编解码 | WebSocket 协议帧 | `asyncio` 事件循环 | `journal` / `delivery` 逻辑 |
 |---|---:|---:|---:|---:|---:|
-| **B（P0 Python）@ C=128（620 样本）** | **55.0%** | 15.6% | 11.3% | 14.2% | 3.9% |
-| **B（P0 Python）@ C=192 撞墙（698 样本）** | **54.0%** | 22.5% | 10.5% | 10.5% | 2.6% |
-| **C_audio（B + PyO3 音频）@ C=320 临界（687 样本）** | **10.9%** | **42.6%** | **21.4%** | **21.4%** | 3.6% |
+| **B（P0 Python）@ C=128 / C=192 撞墙** | **55.0% / 54.0%** | 15.6% / 22.5% | 11.3% / 10.5% | 14.2% / 10.5% | 3.9% / 2.6% |
+| **C_audio（B + PyO3 音频）@ C=320 临界** | **10.9%** | **42.6%** | **21.4%** | **21.4%** | 3.6% |
 
-**三条直接决定架构的硬结论**：
-1. **P0 纯 Python 连续流缓存拿走第一段 3× 扩容（~45 → ~145 路/核）**，并顺手暴露出一个新 P0 热点：[`DuplexEventJournal.record()`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/entrypoints/duplex/session_attachment.py#L120) 每帧都对含 64 kB Base64 音频的完整 dict 调一次 `json_byte_len()`（而相邻 [`delivery.py#L136`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/engine/duplex/delivery.py#L136) 已跳过 `delta` 直接计长），导致 `json.encoder.iterencode` 重复序列化两次。先在 Python 侧补齐这一刀（10 行），可立刻再砍掉相当比例的 JSON 开销。
-2. **轨道 B 融合音频（`omni-audio-core`）在高并发下具备真实、决定性的端到端收益**：即便做了 P0 连续流缓存，音频仍吃掉单核 APIServer 的 **54–55% CPU**；换成 Rust PyO3+SIMD 融合内核后，`C=128` CPU 从 `85.0%` 腰斩至 `42.7%`，单核安全上限翻倍到 **~300 路**。
-3. **轨道 A 单端口 Rust 前端（`vllm-omni-rs`）的真实触发边界现已量化**：用 Rust 音频把单核推到 ~300 路后，新瓶颈 85% 集中在 `JSON (42.6%) + WebSocket (21.4%) + asyncio (21.4%)`。若单机仅 16–64 路（如单卡部署），P0 Python 绰绰有余；只有 **多卡共享单入口或单进程需突破 >300 路/核** 时，才有必要推进轨道 A 上游 `#74449` 单端口 Rust 前端。
+> **附带定位的新 P0 热点**：[`DuplexEventJournal.record()`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/entrypoints/duplex/session_attachment.py#L120) 每帧对含 64 kB Base64 的完整 dict 调一次 `json_byte_len()`（相邻 [`delivery.py#L136`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/engine/duplex/delivery.py#L136) 已跳过 `delta` 直接计长），导致二次 JSON 序列化；P0 改 10 行即可立砍该部分 JSON 税。
 
-<a id="measurements"></a>
+**3. 音频融合核公平对拍与多线程 GIL 压测**　固定单核启用 AVX-512/AVX2/FMA，剔除 50 块预热统计 500 个 20 ms 稳态块（[`audio_bench.py`](https://github.com/amy-why-3459/vllm-omni-rust-design/blob/main/benchmarks/audio_bench.py) · [`audio_bench.json`](https://github.com/amy-why-3459/vllm-omni-rust-design/blob/main/benchmarks/audio_bench.json)）。注：若误用 `ctypes` 标量调用、未开 SIMD，单块会比优化 NumPy 慢 4–28%；改为 **PyO3 零拷贝 + SIMD 整链融合**后结果如下：
 
-#### 1.4.7 本轮实测一 · 高频音频公平对拍、整链融合与 GIL 瓶颈
-
-**问题**　初版探针里 Rust 慢于优化 NumPy 6–33%，究竟是语言上限还是探针写法偏差？在真实连续流融合入口与多线程 GIL 竞争下，Python 和 Rust 的真实差距有多大？
-
-在固定单核实测中（启用 AVX-512 / AVX2 / FMA），剔除 **50 块预热**后统计 **500 个 20 ms 稳态块**（Python 3.12.13、NumPy 2.2.6、Rust 1.100.1 + PyO3 0.24.2 `RUSTFLAGS="-C target-cpu=native"`，`panic="unwind"`）。
-
-**对照 A · 修正偏差后的固定分块 20 ms 重采样（单核 P50 / Mean，单位 μs/块，越低越好）**：
-
-| 输入 → 16 kHz | A · 现状函数 | B1 · 复用滤波器 | B2 · 预计算 NumPy | C_old · 旧 `ctypes` 标量 | **C_new · PyO3 + SIMD 无分支** | C_new 相对 B2 提速 |
-|---|---:|---:|---:|---:|---:|---:|
-| **24 kHz** | 248.75 / 249.85 | 77.31 / 80.12 | 14.67 / 14.83 | 15.31 / 15.42（+4.0%） | **5.02 / 5.08**（≤1 LSB） | **2.92×** |
-| **44.1 kHz** | 917.21 / 910.47 | 83.93 / 84.43 | 16.20 / 16.36 | 20.67 / 20.81（+27.2%） | **7.82 / 7.91**（≤1 LSB） | **2.07×** |
-| **48 kHz** | 234.51 / 239.17 | 64.68 / 64.98 | 16.92 / 17.03 | 21.69 / 21.80（+28.0%） | **8.58 / 8.64**（≤1 LSB） | **1.97×** |
+| 评测口径（20 ms 块 → 16 kHz） | A · 现状函数 | B · 优化 Python 连续流 | **C · Rust PyO3+SIMD** | C 相对 B 提速 | 误差上限 |
+|---|---:|---:|---:|---:|---:|
+| 固定分块 · 24 / 44.1 / 48 kHz（均值） | 249.9 / 910.5 / 239.2 μs | 14.83 / 16.36 / 17.03 μs | **5.08 / 7.91 / 8.64 μs** | **2.92× / 2.07× / 1.97×** | ≤ 1 LSB |
+| 整链融合 · PCM16 24 kHz（`Base64+FIR`） | 259.92 μs | 50.79 μs（P99 57.0） | **6.19 μs**（P99 8.7） | **8.2×** | 0.012 LSB |
+| 整链融合 · PCM16 44.1 kHz（`Base64+FIR`） | 936.75 μs | 56.69 μs（P99 64.5） | **9.03 μs**（P99 14.3） | **6.3×** | 0.008 LSB |
+| 整链融合 · G.711 8 kHz（Py3.12 / Py3.13） | 256.68 μs | 48.83 / 59.54 μs | **4.32 μs**（P99 4.8） | **11.3× / 13.8×** | 0.012 LSB |
 
 <a id="fig-28"></a>
 
-**图 10　修正 SIMD 与 PyO3 后，优化 NumPy 与 Rust 原型耗时对比**（500 稳态块均值，单位 μs/块，越低越好）
+**图 3　固定分块 20 ms 音频重采样：优化 NumPy vs Rust PyO3+SIMD**（500 稳态块均值，单位 μs/块，越低越好）
 
 ```mermaid
 xychart-beta
@@ -386,132 +184,101 @@ xychart-beta
     bar [14.83, 5.08, 16.36, 7.91, 17.03, 8.64]
 ```
 
-**对照 B · 真实连续流入口整链融合（`Base64 + PCM16/G.711 μ-law + 连续流多相 FIR → f32le`，对照 `audio.py#L171`）**：
+**多线程 GIL 扩展压测（44.1 kHz 连续流入口，`ThreadPoolExecutor`）**：
 
-| 真实入口格式（20 ms 块） | A · 现状 `convert_input_audio` | B · Python 连续流（`audioop` / Py3.13 纯 NumPy） | **C · Rust PyO3+SIMD 整链融合** | C 相对 B 提速 | 连续波形最大误差 |
-|---|---:|---:|---:|---:|---:|
-| **PCM16 24 kHz → 16 kHz** | 259.92 μs | 50.79 μs（P99 57.0） | **6.19 μs**（P99 8.7） | **8.2×** | 0.012 LSB |
-| **PCM16 44.1 kHz → 16 kHz** | 936.75 μs | 56.69 μs（P99 64.5） | **9.03 μs**（P99 14.3） | **6.3×** | 0.008 LSB |
-| **G.711 μ-law 8 kHz → 16 kHz** | 256.68 μs | 48.83 μs（Py3.13 无 `audioop` 回退 **59.54 μs**） | **4.32 μs**（P99 4.8） | **11.3×（Py3.13 达 13.8×）** | 0.012 LSB |
-
-**对照 C · 多线程并发 GIL 竞争压测（44.1 kHz 连续流入口，NUMA 0 多核 `ThreadPoolExecutor`）**：
-
-| 工作线程数 | Python 连续流吞吐（blocks/s） | Python 扩展比 | Rust PyO3 `allow_threads`（blocks/s） | Rust 扩展比 | Rust / Python 倍数 |
+| 线程数 | Python 连续流（blocks/s） | Python 扩展比 | Rust PyO3 `allow_threads`（blocks/s） | Rust 扩展比 | Rust / Python |
 |---:|---:|---:|---:|---:|---:|
-| **1 线程** | 17,871（~357 路） | 1.00× | 113,917（~2,278 路） | 1.00× | **6.37×** |
-| **2 线程** | 14,923（~299 路） | **0.84×（GIL 负扩展）** | 215,571（~4,311 路） | 1.89× | **14.45×** |
-| **4 线程** | 12,413（~248 路） | **0.69×（GIL 严重退化）** | **400,777（~8,016 路）** | **3.52×** | **32.29×** |
-| **8 线程** | 12,248（~245 路） | 0.69× | 248,499（~4,970 路） | 2.18×（9 μs 短调用回抢 GIL） | **20.29×** |
+| **1T / 2T / 4T** | 17,871 / 14,923 / 12,413 | 1.00× / **0.84×** / **0.69×（负扩展）** | 113,917 / 215,571 / **400,777** | 1.00× / 1.89× / **3.52×** | **6.37× / 14.45× / 32.29×** |
+| **8T** | 12,248（~245 路） | 0.69× | 248,499（9 μs 短调回抢 GIL） | 2.18× | **20.29×** |
 
-**结论**　初版 Rust 输给 NumPy 确由 `ctypes` 调用开销、未启用 AVX2/AVX-512 及内层逐字节越界分支导致。修正为 **PyO3 + `-C target-cpu=native` + 无分支连续流整链融合**后，不仅单核反超 NumPy `2.0–2.9×`、真实整链提速 **`6.3–13.8×`**，而且在多线程下彻底甩开 CPython GIL 负扩展（4 线程 **`32.3×`**），并在 1.4.6 真实 APIServer 压测中验证了单核并发上限翻倍（`145 → 300` 路）。同时 8 线程结果也印证了“避免高频超短 FFI 穿越”的边界原则：单次计算仅 `9 μs` 时，超过 4 线程回抢 GIL 分配 `PyBytes` 同样会遇到争用，因此生产集成应按会话批/异步回调收敛，而非 16 线程高频碎调。
+**场景拍板**：P0 音频连续流缓存 + `journal` 去重先将单核扩至 `~145` 路；P1 首个 Rust 模块 `omni-audio-core + -py` 拿走 `6.3–13.8×`（4T `32.3×`）并将单核翻倍至 `~300` 路；P2 并入轨道 A `vllm-omni-rs` 彻底消除 `JSON + WS + asyncio`（85%）天花板，同时保持与 `omni-orchestrator` 同进程单主原子打断。
 
 <a id="shm-results"></a>
 
-#### 1.4.8 本轮实测二 · 实时世界模型真卡两跳与 PyAV 编码
+#### 1.4.2 实时世界模型：两跳拷贝点、真卡实测与编码瓶颈
 
-**问题**　在真实 GPU 上补齐 LingBot 完整两跳（GPU 布局 + D2H + Worker → Stage → API）并剔除预热后，纯 Python / GPU 优化到底能压到多低？视频数据面还需要 Rust 吗？
+**1. 源码拷贝点与评测边界**　以 LingBot `/v1/realtime/video`（独立 Diffusion Stage + 多进程 Worker）为例，源码路径存在两处高成本冗余拷贝：
 
-在单机真卡同 NUMA 三独立进程实测中，构造真实 LingBot 解码块 `(1, 3, 12, 480, 832)` BF16 → `(12, 480, 832, 3)` `uint8`（`14,376,960 B = 13.71 MiB`），经真实 POSIX SHM 与 ZMQ `ipc://` 走完 3 个独立 OS 进程并逐块校验 CRC32。**全部剔除前 10 块预热，统计 50 块稳态 P50 / P95 / P99**（[`video_twohop.py`](https://github.com/amy-why-3459/vllm-omni-rust-design/blob/main/benchmarks/video_twohop.py) · [`video_twohop.json`](https://github.com/amy-why-3459/vllm-omni-rust-design/blob/main/benchmarks/video_twohop.json)）：
+| 路段 | 源码现状 | 改造动作 |
+|---|---|---|
+| 设备侧布局与 D2H | [`_uint8_frames`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/models/lingbot_world/pipeline.py#L361-L378) 在 GPU `.permute(1,2,3,0)` 后**未调 `.contiguous()`** 即 `.cpu().numpy()`，导致 CPU 逐通道交织拷贝 14 MiB | **P0 GPU 修复**：GPU 侧补 `.contiguous()`，直接消灭一次完整 14 MiB CPU 读写拷贝 |
+| 第一跳 Worker → Stage | [`payload.video`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/models/lingbot_world/pipeline.py#L2417) 经 [`_ndarray_to_shm`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/ipc.py#L370) 动态建段（1 MiB 阈值，[`enable_registered_shm`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/data.py#L965) 默认关闭），[接收时复制](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/ipc.py#L103)后释放 | 必须与第二跳合并改造；且复用环形池不能再靠 [`_SharedMemoryLease.__del__`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/ipc.py#L49)，须改显式 `release()` |
+| 第二跳 Stage → API | [StageDiffusionProc](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/stage_diffusion_proc.py#L484) 经 [`_encode_ndarray`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/distributed/omni_connectors/utils/serialization.py#L109-L118) 调 `arr.tobytes()` 整块过 ZMQ 至 [StageDiffusionClient](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/stage_diffusion_client.py#L223) | **P0 首要改造**：去除 `arr.tobytes()`，改为 **Stage 原样透传 64B SHM 句柄直达编码端** |
+| 编码与显式释放 | [流式编码器](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/entrypoints/openai/video_api_utils.py#L1057)已具备 [`on_consumed`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/utils/media_utils.py#L29-L43) / [`release_streaming_output`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/stage_diffusion_proc.py#L625) | 编码结束显式 `release()` 归还槽位（详见 [4.1.2](#transport-2)）；跨 Stage 的 [`SharedMemoryConnector`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/distributed/omni_connectors/connectors/shm_connector.py#L300) 终态统一对齐上游 `vllm-shm-object-storage` |
 
-**真卡端到端两跳实测（`GPU → Worker → Stage → API 就绪`，全部纯 Python / GPU，零 Rust）**：
+> **评测边界提示**：[LingBot](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/deploy/lingbot_world_v2_stepwise.yaml#L15) / [ABot](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/deploy/abot_world_stepwise.yaml#L16) 单副本 Stepwise 配置 [`max_num_seqs=1`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/experimental/ar_diffusion/runner.py#L263)（可保留 2 份会话状态交替隔离，单副本按单路实时出块验收；[`realtime-video CLI`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/entrypoints/cli/benchmark/cli_args.py#L688) 亦限并发 1）；多卡 DP（[`multiproc_executor.py#L539`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/executor/multiproc_executor.py#L539)）、不同解码器（如完整 Wan vs TAEW2.2）与 [`WorldKV`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/models/lingbot_world/pipeline.py#L670) 需单列评测，传输层按写者分区支持 MPSC。
 
-| 路径（50 稳态块，全部 CRC 100% 通过） | GPU 布局 + D2H（P50） | 第一跳 Worker→Stage（P50） | 第二跳 Stage→API（P50） | **总就绪 P50 / P99** | 相对 A 提速 |
+**2. 真卡三进程两跳实测与 PyAV 编码对照**　在单机真卡同 NUMA 三独立进程实测中，构造真实 LingBot 解码块 `(1, 3, 12, 480, 832)` BF16 → `(12, 480, 832, 3)` `uint8`（`13.71 MiB`），走完真实 POSIX SHM 与 ZMQ `ipc://` 并逐块校验 CRC32，剔除 10 块预热统计 50 块稳态（[`video_twohop.py`](https://github.com/amy-why-3459/vllm-omni-rust-design/blob/main/benchmarks/video_twohop.py) · [`video_twohop.json`](https://github.com/amy-why-3459/vllm-omni-rust-design/blob/main/benchmarks/video_twohop.json)）：
+
+| 路径（50 稳态块，CRC 100% 通过） | GPU 布局 + D2H（P50） | 第一跳 Worker→Stage | 第二跳 Stage→API | **总就绪 P50 / P99** | 相对 A 提速 |
 |---|---:|---:|---:|---:|---:|
 | **A · 现状**（无 `.contiguous()` + 动态 SHM + `tobytes()` ZMQ） | 6.97 ms | 14.59 ms | 14.12 ms | **35.63 / 41.17 ms** | 1.0× |
 | **B1 · 仅补 GPU `.contiguous()` + `memoryview`** | **1.31 ms**（-81.2%） | 15.14 ms | 12.66 ms | **29.39 / 33.46 ms** | 1.21× |
 | **B2 · P0 完整透传**（GPU `.contiguous()` + 固定 SHM + Stage 仅透传句柄） | **1.18 ms** | **1.60 ms** | **0.024 ms** | **2.81 / 2.91 ms** | **12.7×** |
 | **B3 · P0 锁页直写透传**（GPU `.contiguous()` + 预注册 pinned SHM 直写 + 透传） | **0.56 ms** | **0.029 ms** | **0.025 ms** | **0.61 / 0.76 ms** | **58.1×** |
 
-<a id="fig-29"></a>
-
-**图 11　LingBot 13.71 MiB 视频块真卡两跳总就绪耗时**（剔除 10 块预热，50 块稳态 P50，单位 ms/块，四组均未写 Rust）
-
-```mermaid
-xychart-beta
-    title "GPU → Worker → Stage → API 总就绪 P50（ms）"
-    x-axis ["A · 现状两跳", "B1 · 仅修连续+mv", "B2 · 跨跳SHM透传", "B3 · 锁页直写透传"]
-    y-axis "ms / 块（P50）" 0 --> 40
-    bar [35.63, 29.39, 2.81, 0.61]
-```
-
 <a id="fig-35"></a>
 
-**图 12　实时世界模型两跳与离线大载荷跨进程流水线回放**（上区为现状三段拷贝空泡 35.63ms 与默认 libx264 阻塞，中轴为纯 Python/GPU 零 Rust 改造总线，下区为锁页直写透传 0.61ms 与下一块 GPU 推理满重叠；独立高清 SVG 渲染）
+**图 4　实时世界模型两跳与离线大载荷跨进程流水线回放**（上区为现状三段拷贝空泡 35.63ms 与默认 libx264 阻塞，中轴为改造总线，下区为锁页直写透传 0.61ms 与下一块 GPU 推理满重叠；独立高清 SVG 渲染）
 
 ```mermaid
 flowchart TB
     subgraph BeforeV["Before · 现状两跳拷贝与软编阻塞"]
         V1["GPU 非连续 CPU 交织 7.0ms"] --> V2["第一跳动态 SHM 14.6ms"] --> V3["Stage 解包 + tobytes ZMQ 14.1ms（总 35.6ms）"] --> V4["默认 libx264 401.7ms 击穿 250ms 节拍"]
     end
-    subgraph AfterV["After · 纯 Python/GPU 透传满重叠（零 Rust）"]
+    subgraph AfterV["After · P0 透传满重叠 + 终态 SHM 统一"]
         W1["GPU .contiguous() + Pinned DMA 0.56ms"] --> W2["Stage 零解包透传 64B 句柄 0.05ms（总 0.61ms · 58×）"] --> W3["API 借用视图 + ultrafast 45.6ms 与下块 GPU 满重叠 + release()"]
     end
-    BeforeV -->|"纯 Python/GPU 改造（离线 400MiB 17.7× · SHA-256 8.4GB/s）"| AfterV
+    BeforeV -->|"P0 跨跳透传（离线 400MiB 17.7× · SHA-256 8.4GB/s）"| AfterV
 ```
 
-**补充对照 · 单跳 SHM 剔除预热复测与 API 侧 PyAV `FragmentedMP4Muxer` 编码实测**：
+**单跳复测与 API 侧 PyAV `FragmentedMP4Muxer` 编码耗时对照**：
 
-| 测量项（同 `12 × 480 × 832 × 3 uint8`，剔除 10 块预热） | P50 | P95 | P99 | 说明 |
+| 测量项（同 `13.71 MiB` 块，剔除 10 块预热） | P50 | P95 | P99 | 关键结论 |
 |---|---:|---:|---:|---|
-| 单跳纯 Python SHM · 动态分配并复制（50 块） | 14.32 ms | 17.29 ms | 18.25 ms | 剔除冷启动后复核，与初版一致 |
-| 单跳纯 Python SHM · 固定单槽 + 复制（50 块） | 2.40 ms | 3.63 ms | 4.41 ms | 消除初版前 2 块冷缺页偏差 |
-| 单跳纯 Python SHM · 固定单槽 + 借用（50 块） | **1.01 ms** | 1.03 ms | **1.04 ms** | 纯 Python 提速 `14.1×` |
-| API 侧 PyAV `FragmentedMP4Muxer`（默认 `crf=18`，30 块） | **401.69 ms** | 412.18 ms | **415.56 ms** | 单核 `libx264` 默认档直接超出 250 ms 块预算 |
-| API 侧 PyAV `FragmentedMP4Muxer`（`ultrafast + zerolatency`，30 块） | **45.57 ms** | 46.11 ms | **46.91 ms** | 即使切最快软编，仍为 B2/B3 传输的 **16–75×** |
+| 单跳纯 Python SHM（动态复制 / 固定复制 / 固定借用，50 块） | 14.32 / 2.40 / **1.01 ms** | 17.29 / 3.63 / 1.03 ms | 18.25 / 4.41 / **1.04 ms** | 单跳借用提速 `14.1×`，必须配合跨跳透传 |
+| PyAV `FragmentedMP4Muxer`（默认 `crf=18`，30 块） | **401.69 ms** | 412.18 ms | **415.56 ms** | 单核默认软编直接击穿 250 ms 块预算 |
+| PyAV `FragmentedMP4Muxer`（`ultrafast + zerolatency`，30 块） | **45.57 ms** | 46.11 ms | **46.91 ms** | 最快软编仍为 B2/B3 传输的 **16–75×** |
 
-**结论**　这组真卡数据直接为实时世界模型的数据面拍板：① 现状两跳白烧 **`35.63 ms` P50（占 250 ms 块 14.3%）**，且只修 GPU `.contiguous()` 不改跨跳透传仅降到 `29.39 ms`；② 用**纯 Python + GPU 跨两跳句柄透传**即可将总就绪压至 **`2.81 ms`（12.7×）**，叠加启动期一次性 `cudaHostRegister` 锁页直写可逼近物理 PCIe DMA 极限 **`0.61 ms`（58.1×，仅占 250 ms 块 0.24%）**；③ **视频传输完全不需要重写 Rust**，P0 完成后主机侧真正决定实时流畅度的是 **`libx264` 预设调优与硬件编码（NVENC）**。
+**场景拍板**：P0 用纯 Python + GPU 跨两跳句柄透传即可将两跳总就绪从 `35.63 ms` 压至 **`0.61–2.81 ms`（12.7–58.1×）**，主机侧真瓶颈随即转为 `libx264` 预设调优与硬件编码（NVENC）；P2/P3 终态将跨跳透传协议统一收口至上游 `vllm-shm-object-storage` 扩展，并由轨道 B `omni-diffusion-scheduler` 与 `omni-worldkv` 统一承接调度与长时位姿记忆。
 
 <a id="offline-results"></a>
 
-#### 1.4.9 本轮实测三 · 离线 Diffusion 大载荷、浮点帧量化与权重并行校验
+#### 1.4.3 离线 Diffusion：超大载荷、浮点帧量化与并行权重校验
 
-**问题**　补齐离线 Diffusion（Wan / Flux）此前缺失的三项关键实测：100–400 MiB 超大载荷传输、81 帧 720p 浮点帧转 PyAV `gbrp` 平面（验证浮点帧量化是留在 CPU SIMD 还是前移 GPU），以及 `store.py` 权重 SHA-256 多线程校验（验证校验并行度瓶颈在语言还是调度）。原始数据见 [`offline_diffusion.py`](https://github.com/amy-why-3459/vllm-omni-rust-design/blob/main/benchmarks/offline_diffusion.py) · [`offline_diffusion.json`](https://github.com/amy-why-3459/vllm-omni-rust-design/blob/main/benchmarks/offline_diffusion.json)。
+**1. 源码热点与统计边界**　离线图像/视频（100–600 MiB）需区分[异步输出](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/docs/design/feature/async_diffusion_output.md)中已与下一请求重叠的搬运和真正阻塞完成的热点。源码锁定三处候选瓶颈：100–400 MiB 跨两跳拷贝、[`video_api_utils.py#L729`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/entrypoints/openai/video_api_utils.py#L729) 浮点帧平面打包（及 [Base64 参考视频解码](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/entrypoints/openai/video_api_utils.py#L355)），以及 [`store.py#L877`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/host_weight_runtime/filesystem/store.py#L877) 串行大权重 SHA-256 校验（[`offline_diffusion.py`](https://github.com/amy-why-3459/vllm-omni-rust-design/blob/main/benchmarks/offline_diffusion.py) · [`offline_diffusion.json`](https://github.com/amy-why-3459/vllm-omni-rust-design/blob/main/benchmarks/offline_diffusion.json)）。
 
-**实测 3A · 超大载荷两跳跨进程传输（3 预热 + 12 稳态，全部纯 Python，对齐上游 `#72064`）**：
+**2. 三项实测数据**
 
-| 载荷大小 | A · 现状（动态 SHM + Stage 拷贝 + `tobytes()` ZMQ） | B1 · 按需 SHM 透传（单线程 `np.copyto`） | **B2 · 按需 SHM 透传 + 8 线程 `torch.copy_`** | B2 相对 A 提速 |
-|---|---:|---:|---:|---:|
+- **实测 3A · 超大载荷两跳传输（3 预热 + 12 稳态，对齐上游 `#72064` / `#73430`）**：
+
+| 载荷大小 | A · 现状（动态 SHM + Stage 拷贝 + `tobytes()` ZMQ） | B1 · 按需 SHM 透传（1T `np.copyto`） | **B2 · 按需 SHM 透传 + 8T `torch.copy_`** | B2 相对 A 提速 |
+|---|---|---|---|---:|
 | **100 MiB** | P50 `321.53 ms` / P99 `335.04 ms`（0.33 GB/s） | P50 `76.13 ms` / P99 `77.86 ms`（1.38 GB/s） | **P50 `18.34 ms` / P99 `20.39 ms`（5.72 GB/s）** | **17.5×** |
 | **400 MiB** | P50 `1305.06 ms` / P99 `1350.39 ms`（0.32 GB/s） | P50 `310.93 ms` / P99 `330.85 ms`（1.35 GB/s） | **P50 `73.87 ms` / P99 `84.59 ms`（5.68 GB/s）** | **17.7×** |
 
-<a id="fig-33"></a>
+- **实测 3B · 离线浮点帧量化打包（Wan 2.2 720p `81 × 720 × 1280 × 3 float32 = 854.3 MiB`，Rust vs NumPy 误差 = `0`）**：
 
-**图 13　400 MiB 离线视频两跳跨进程传输耗时**（剔除 3 块预热，12 块稳态 P50，单位 ms，三组均未写 Rust）
-
-```mermaid
-xychart-beta
-    title "400 MiB 离线载荷两跳传输 P50（ms）"
-    x-axis ["A · 现状两跳", "B1 · 按需透传(1T)", "B2 · 透传+8T copy_"]
-    y-axis "ms / 400 MiB（P50）" 0 --> 1400
-    bar [1305.1, 310.9, 73.9]
-```
-
-**实测 3B · 离线浮点帧量化与 GBR 平面打包（Wan 2.2 720p `81 × 720 × 1280 × 3 float32 = 854.3 MiB`，对照 `video_api_utils.py#L729`）**：
-
-| 实现方案（2 预热 + 8 稳态，Rust vs NumPy 最大像素误差 = `0`） | P50 | P99 | 相对现状 4 线程加速 | 关键架构判断 |
+| 实现方案（2 预热 + 8 稳态） | P50 | P99 | 相对现状 4T | 架构判断 |
 |---|---:|---:|---:|---|
-| `A_1t` · 现状 `video_api_utils.py#_build_frame`（NumPy 1 线程） | 458.38 ms | 511.72 ms | 0.25× | 5 遍数组操作，串行偏慢 |
-| `A_4t` · 现状 `_PlanarFrameConverter`（NumPy 4 线程） | **116.39 ms** | 120.89 ms | 1.00×（基准） | NumPy C ufunc 释放 GIL，4 线程已线性提速 3.94× |
-| `B_GPU` · **前移至 GPU 量化 + `213.6 MiB` uint8 D2H + 包装 PyAV** | **155.37 ms** | 163.40 ms | —（含 214 MiB D2H） | **同时砍掉 75%（640.7 MiB）PCIe D2H 流量与主机内存峰值** |
-| `C_1t` · Rust 零拷贝 PyO3 `PyBuffer` + SIMD 单遍直写 PyAV（1 线程） | 295.54 ms | 300.13 ms | 0.39× | 单线程相对 `A_1t` 仅快 1.55× |
-| `C_4t` · Rust 零拷贝 PyO3 SIMD（4 线程释放 GIL） | **77.78 ms** | 83.91 ms | **1.50×（仅省 38.6 ms）** | **在 10 s+ 离线视频作业中占比 <0.4%，不达 Rust 门槛，止损降级** |
+| `A_1t` / `A_4t` · 现状 NumPy（1T / 4T `_PlanarFrameConverter`） | 458.38 / **116.39 ms** | 511.72 / 120.89 ms | 0.25× / 1.00× | NumPy ufunc 释放 GIL，4T 已线性提速 `3.94×` |
+| `B_GPU` · **前移至 `Model Runner` GPU 量化 + `213.6 MiB` uint8 D2H** | **155.37 ms** | 163.40 ms | —（含 214 MiB D2H） | **最优解：同时砍掉 75%（640.7 MiB）PCIe 流量与主机内存峰值** |
+| `C_1t` / `C_4t` · Rust 零拷贝 PyO3 SIMD（1T / 4T） | 295.54 / **77.78 ms** | 300.13 / 83.91 ms | 0.39× / **1.50×（仅省 38.6 ms）** | 在 10 s+ 离线作业中占比 `<0.4%`，优先 GPU 量化、不单立 CPU 重写 |
 
-**实测 3C · 冷启动大权重 SHA-256 校验（对照 `host_weight_runtime/filesystem/store.py#L877`）**：
+- **实测 3C · 冷启动大权重 SHA-256 并行校验（10 行 `ThreadPoolExecutor` + `hashlib.sha256`，底层 OpenSSL SHA-NI 释放 GIL）**：
 
-| 数据集与校验方式（10 行 Python `ThreadPoolExecutor` + `hashlib.sha256`） | 1 线程（现状串行） | 2 线程 | 4 线程 | 6 / 8 线程 | 线性扩展比 |
+| 数据集 | 1 线程（现状串行） | 2 线程 | 4 线程 | 6 / 8 线程 | 线性扩展比 |
 |---|---:|---:|---:|---:|---:|
-| **真实 6.37 GiB LingBot 6 分片 `.safetensors`（热缓存）** | 6.405 s（1.07 GB/s） | 3.070 s（2.23 GB/s） | 2.004 s（3.41 GB/s） | **1.127 s（6.07 GB/s，6T）** | **5.68×** |
-| **本地 `/dev/shm` 4.0 GiB 8 分片（纯 SHA-NI CPU 上限）** | 4.206 s（1.02 GB/s） | 2.007 s（2.14 GB/s） | 1.003 s（4.28 GB/s） | **0.510 s（8.43 GB/s，8T）** | **8.25×** |
+| **6.37 GiB LingBot 6 分片（热缓存）** | 6.405 s（1.07 GB/s） | 3.070 s（2.23 GB/s） | 2.004 s（3.41 GB/s） | **1.127 s（6.07 GB/s，6T）** | **5.68×** |
+| **4.0 GiB 本地 `/dev/shm` 8 分片** | 4.206 s（1.02 GB/s） | 2.007 s（2.14 GB/s） | 1.003 s（4.28 GB/s） | **0.510 s（8.43 GB/s，8T）** | **8.25×** |
 
-**结论**　三项实测明确了离线 Diffusion 与权重校验的**落地优先级边界**：① 400 MiB 大载荷在 P0 阶段用纯 Python 按需 SHM 透传 + 8 线程 `torch.copy_` 即可达 `5.68 GB/s`（**17.7×**），终态再并入 `vllm-shm-object-storage` 与 `omni-stage-connector` 统一治理；② 浮点帧量化在 CPU 侧用 PyO3 SIMD 仅比 4 线程 NumPy 快 **`1.50×`（仅省 38.6 ms）**，应优先在 **`Model Runner` 的 GPU 侧前移量化**（同时砍 75% PCIe），不再单立 `omni-media-core` 浮点帧 CPU 重写项；③ 权重 SHA-256 校验用 Python 线程池 + `hashlib.sha256` 已在 SHA-NI 硬件上 **8.25× 线性扩展至 `8.43 GB/s`**，P0 直接用 10 行 Python 收口，终态仅将**并发元数据与校验调度**并入 `omni-host-runtime`（底层仍复用 OpenSSL / SHA-NI 原生库，不自写密码学实现）。
-
-以上三类场景全部实测使用 Python 3.12.13、NumPy 2.2.6、PyTorch 2.14.0+cu130 与 Rust 1.100.1 / PyO3 0.24.2（`-C target-cpu=native`），复现脚本与原始 JSON 均见 [`benchmarks/README.md`](https://github.com/amy-why-3459/vllm-omni-rust-design/blob/main/benchmarks/README.md)。
+**场景拍板**：P0 在纯 Python / GPU 侧先拿走全部即时收益——400 MiB 按需 SHM 透传 + 8T `copy_`（**17.7×**）、浮点帧前移至 `Model Runner` GPU 侧量化（砍 75% PCIe）、10 行线程池 SHA-256（**8.43 GB/s**）；P3 终态由轨道 B `omni-stage-connector + omni-host-runtime` 统一承接跨阶段连接控制面与并行权重元数据校验调度（底层继续绑定 OpenSSL / 厂商 RDMA，绝不重复造密码学和设备驱动轮子）。
 
 <a id="principles"></a>
 
 ### 1.5 设计原则与非目标
 
-参照上游 [`vllm/rust/AGENTS.md`](https://github.com/vllm-project/vllm/blob/main/rust/AGENTS.md) 与 [`#72875`](https://github.com/vllm-project/vllm/issues/72875) / [`#66862`](https://github.com/vllm-project/vllm/pull/66862) / [`#74449`](https://github.com/vllm-project/vllm/issues/74449) 的工程铁律，围绕 **[图 15](#fig-30)** 与 **[图 16](#overall)** 收敛为六条硬约束：
+参照上游 [`vllm/rust/AGENTS.md`](https://github.com/vllm-project/vllm/blob/main/rust/AGENTS.md) 与 [`#72875`](https://github.com/vllm-project/vllm/issues/72875) / [`#66862`](https://github.com/vllm-project/vllm/pull/66862) / [`#74449`](https://github.com/vllm-project/vllm/issues/74449) 的工程铁律，围绕 **[图 6](#fig-30)** 与 **[图 7](#overall)** 收敛为六条硬约束：
 
 1. **终态对齐主仓、落地按实测 ROI 排序**　终极目标是除 `Python Worker & Model Runner`（及薄启动器）外控制面全 Rust，与主仓保持统一范式；但实施严格按 **`P0（纯 Python/GPU 即时止损）→ P1（过关热点）→ P2（对齐上游前后端 Rust）→ P3（终态一致性收口）`** 分步推进，绝不跳过 P0 盲目大改。
 2. **单主所有权、零镜像可变状态**　同一份可变状态机只由单一语言、单一进程拥有。禁止把 `journal` 重放日志与 `delivery.invalidate` 打断判定拆到两个进程；轨道 B 的调度器、KV 与连接内核整层接管状态，Rust 内核绝不长期持有 `PyObject` 引用。
@@ -528,7 +295,7 @@ xychart-beta
 
 ### 2.1 优先级排序准则与分阶段边界
 
-按**实测 ROI + 上游里程碑成熟度**将终极目标架构（[图 16](#overall)）拆分为四个递进阶段（完整 crate 清单见 [3.3](#architecture-3)，交付排期与退出门禁见 [6.1](#delivery-1)）：
+按**实测 ROI + 上游里程碑成熟度**将终极目标架构（[图 7](#overall)）拆分为四个递进阶段（完整 crate 清单见 [3.3](#architecture-3)，交付排期与退出门禁见 [6.1](#delivery-1)）：
 
 | 阶段 | 定位 | 核心目标与进入条件 |
 |---|---|---|
@@ -544,7 +311,7 @@ xychart-beta
 
 <a id="fig-10"></a>
 
-**图 14　三组对照各回答一个问题**
+**图 5　三组对照各回答一个问题**
 
 ```mermaid
 flowchart TB
@@ -580,7 +347,7 @@ flowchart TB
 
 <a id="fig-30"></a>
 
-**图 15　上游 vLLM 双轨 Rust 架构：除 Worker / Model Runner 外趋向全 Rust**（与图 16 严格 1:1 对称：左列 = 轨道 A Rust 前端子进程，右列上方 = 轨道 B Rust EngineCore / Scheduler / KV 内核，右列下方 = 永久保留 Python 的 Worker / Model Runner 与原生设备库；绿色实线 = 已合入 `vllm@main` 的 Rust，橙色虚线 = 进行中的 Rust PR / RFC，蓝色 = 保持 Python / GPU）
+**图 6　上游 vLLM 双轨 Rust 架构：除 Worker / Model Runner 外趋向全 Rust**（与图 7 严格 1:1 对称：左列 = 轨道 A Rust 前端子进程，右列上方 = 轨道 B Rust EngineCore / Scheduler / KV 内核，右列下方 = 永久保留 Python 的 Worker / Model Runner 与原生设备库；绿色实线 = 已合入 `vllm@main` 的 Rust，橙色虚线 = 进行中的 Rust PR / RFC，蓝色 = 保持 Python / GPU）
 
 ```mermaid
 flowchart TB
@@ -604,7 +371,7 @@ flowchart TB
     class D hw
 ```
 
-**图 15 三类模块与状态说明（核自 `vllm-project/vllm@main`，2026-12-16）**：
+**图 6 三类模块与状态说明（核自 `vllm-project/vllm@main`，2026-12-16）**：
 
 | 颜色分类 | 模块与 PR / RFC | 职责与对 vLLM-Omni 的复用/协同策略 |
 |---|---|---|
@@ -618,13 +385,13 @@ vLLM-Omni 与上游最核心的架构差异在于**后端是 Multi-Stage DAG（T
 
 ### 3.2 vLLM-Omni 终极目标架构（除 Worker / Model Runner 外全 Rust，与主仓对齐）
 
-与上游 **[图 15](#fig-30)** 保持 1:1 架构一致：**除底部的 `Python Worker & Model Runner`（538k 行多模态模型 + 成熟原生设备库）与薄启动器外，前端接入、多阶段编排、集群协调、AR / Diffusion 双调度器、KV / WorldKV 及跨阶段连接控制面全部统一为 Rust 双轨体系**（按 `P0 → P1 → P2 → P3` 分阶段收敛，详见 [2.1](#decision-4) 与 [6.1](#delivery-1)）。
+与上游 **[图 6](#fig-30)** 保持 1:1 架构一致：**除底部的 `Python Worker & Model Runner`（538k 行多模态模型 + 成熟原生设备库）与薄启动器外，前端接入、多阶段编排、集群协调、AR / Diffusion 双调度器、KV / WorldKV 及跨阶段连接控制面全部统一为 Rust 双轨体系**（按 `P0 → P1 → P2 → P3` 分阶段收敛，详见 [2.1](#decision-4) 与 [6.1](#delivery-1)）。
 
 <a id="overall"></a>
 
 <a id="fig-12"></a>
 
-**图 16　vLLM-Omni 终极目标架构：除 Worker / Model Runner 外全 Rust（与图 15 上游 vLLM 1:1 前后端同构对照）**（严格按物理进程切分、零重复模块：绿实线 = 复用上游已合入 Rust，绿虚线 = 复用上游进行中 Rust，橙实线 = vLLM-Omni 新增 Rust 模块，蓝实线 = 保持 Python / GPU 的薄启动与 Worker / Model Runner）
+**图 7　vLLM-Omni 终极目标架构：除 Worker / Model Runner 外全 Rust（与图 6 上游 vLLM 1:1 前后端同构对照）**（严格按物理进程切分、零重复模块：绿实线 = 复用上游已合入 Rust，绿虚线 = 复用上游进行中 Rust，橙实线 = vLLM-Omni 新增 Rust 模块，蓝实线 = 保持 Python / GPU 的薄启动与 Worker / Model Runner）
 
 ```mermaid
 flowchart TB
@@ -676,7 +443,7 @@ flowchart TB
     class D hw
 ```
 
-**图 16 终极目标架构模块归属对照（相比主仓 vLLM：哪些直接复用，哪些 Omni 新增，哪些保留 Python）**：
+**图 7 终极目标架构模块归属对照（相比主仓 vLLM：哪些直接复用，哪些 Omni 新增，哪些保留 Python）**：
 
 | 归属分类 | 层级与具体模块 | 与主仓关系 / 演进阶段 | 核心职责与架构边界 |
 |---|---|---|---|
@@ -692,7 +459,7 @@ flowchart TB
 
 <a id="fig-13"></a>
 
-**图 17　轨道 B 跨语言调用按整批闭环进行，有限资源使用显式释放**
+**图 8　轨道 B 跨语言调用按整批闭环进行，有限资源使用显式释放**
 
 ```mermaid
 sequenceDiagram
@@ -763,7 +530,7 @@ rust-native/
 
 <a id="fig-15"></a>
 
-**图 18　跨两跳句柄透传与单写多读环形缓冲**（复用现有 ZMQ 控制帧传签名句柄，零 `eventfd`，Stage 不解包复制）
+**图 9　跨两跳句柄透传与单写多读环形缓冲**（复用现有 ZMQ 控制帧传签名句柄，零 `eventfd`，Stage 不解包复制）
 
 ```mermaid
 flowchart TB
@@ -793,7 +560,7 @@ flowchart TB
 
 <a id="fig-16"></a>
 
-**图 19　显式释放与溢出回退的槽位状态机**（慢消费者触发按需回退，不拖垮整条通道）
+**图 10　显式释放与溢出回退的槽位状态机**（慢消费者触发按需回退，不拖垮整条通道）
 
 ```mermaid
 stateDiagram-v2
@@ -820,7 +587,7 @@ stateDiagram-v2
 
 <a id="fig-17"></a>
 
-**图 20　设备直写的时序约束**（仅在普通跨跳透传确认不足后作为后续可选路径）
+**图 11　设备直写的时序约束**（仅在普通跨跳透传确认不足后作为后续可选路径）
 
 ```mermaid
 sequenceDiagram
@@ -853,7 +620,7 @@ sequenceDiagram
 
 <a id="fig-18"></a>
 
-**图 21　固定大槽方案对 `/dev/shm` 容量的敏感度警示**（示例为 4 个独立通道，每槽 600 MB，未含元数据）
+**图 12　固定大槽方案对 `/dev/shm` 容量的敏感度警示**（示例为 4 个独立通道，每槽 600 MB，未含元数据）
 
 ```mermaid
 xychart-beta
@@ -875,7 +642,7 @@ P0 先修复 [`serialization.py#L109`](https://github.com/vllm-project/vllm-omni
 
 <a id="fig-19"></a>
 
-**图 22　同一元数据协议的三种载荷承载方式**
+**图 13　同一元数据协议的三种载荷承载方式**
 
 ```mermaid
 flowchart TB
@@ -909,7 +676,7 @@ flowchart TB
 
 <a id="fig-20"></a>
 
-**图 23　同一个流的两种分块语义**
+**图 14　同一个流的两种分块语义**
 
 ```mermaid
 flowchart TB
@@ -939,7 +706,7 @@ flowchart TB
 | 跨块连续处理 vs 整段一次处理 | 0 LSB | 0 |
 | 跨块连续处理 vs 每块独立结束 | 2652 LSB | 877 |
 
-**实测结论与归属**　P0 先在 Python 侧缓存只读多相 FIR 系数并按流维护历史状态；P1 落地已过门槛的 `omni-audio-core + -py`（实测 `6.3–13.8×`，详见 [1.4.7](#measurements)），P2 轨道 A 直接复用同一 `omni-audio-core` 并入 `omni-media-pipeline`。
+**实测结论与归属**　P0 先在 Python 侧缓存只读多相 FIR 系数并按流维护历史状态；P1 落地已过门槛的 `omni-audio-core + -py`（实测 `6.3–13.8×`，详见 [1.4.1](#measurements)），P2 轨道 A 直接复用同一 `omni-audio-core` 并入 `omni-media-pipeline`。
 
 <a id="services-2"></a>
 
@@ -959,7 +726,7 @@ flowchart TB
 #### 4.2.3 实时接入、单主状态归属与重连边界（放弃独立 `omni-gateway` 代理）
 
 原稿曾计划将 WebSocket、Base64 与重放日志拆到独立 Rust 进程 `omni-gateway`，把 `DuplexOrchestrator` 与打断失效判定留在 Python。结合源码核对与上游路线，**该拆分方案被明确否决**，原因有三：
-1. **CPU 收益倒挂**：图 7 显示编排占 APIServer 50.0%，WS/JSON/Base64 仅占 15.8%；拆进程新增一跳 UDS/TCP 帧收发与 Python 事件循环唤醒，可能吃掉大半节省。
+1. **CPU 收益倒挂**：图 1 显示编排占 APIServer 50.0%，WS/JSON/Base64 仅占 15.8%；拆进程新增一跳 UDS/TCP 帧收发与 Python 事件循环唤醒，可能吃掉大半节省。
 2. **破坏打断原子语义**：现有 [`session_attachment.py#L312`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/entrypoints/duplex/session_attachment.py#L312) 在记入 `journal` 前通过同进程锁 `event_guard()` **原子检查** [`delivery.py#L191`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/engine/duplex/delivery.py#L191) 的 `invalidate(response_id, through_epoch)`。跨进程拆开后，已在管道在途的旧音频会被记入网关日志并发给客户端，直接恶化“打断后残留音频”。
 3. **实时视频变成三跳且与上游冲突**：视频将变成 `Worker → Stage → Python 编排 → 网关` 三跳；同时上游 [`#74449`](https://github.com/vllm-project/vllm/issues/74449) 明确反对额外 HTTP/WS 代理，主张 `Server::router_extension` 单端口组合。
 
@@ -969,7 +736,7 @@ flowchart TB
 
 <a id="fig-21"></a>
 
-**图 24　单主原子语义下的全双工语音请求、打断与回放路径**（`journal` 与 `invalidate` 始终处于同一进程原子临界区内）
+**图 15　单主原子语义下的全双工语音请求、打断与回放路径**（`journal` 与 `invalidate` 始终处于同一进程原子临界区内）
 
 ```mermaid
 sequenceDiagram
@@ -988,7 +755,7 @@ sequenceDiagram
 
 <a id="fig-22"></a>
 
-**图 25　重连请求的成功边界**
+**图 16　重连请求的成功边界**
 
 ```mermaid
 flowchart TB
@@ -1017,14 +784,14 @@ flowchart TB
 
 ### 4.3 多阶段编排（`omni-orchestrator`）与集群协调（`omni-coordinator`）
 
-对应 **[图 16](#overall)** 左列 L3，多阶段 DAG 编排（Thinker → Talker → Code2Wav、AR/DiT → VAE）与集群 Stage 副本协调是 vLLM-Omni 相比主仓单阶段推理最核心的新增前端/控制面能力，演进按 **P0 先止损 → P2/P3 并入轨道 A 全 Rust** 推进：
+对应 **[图 7](#overall)** 左列 L3，多阶段 DAG 编排（Thinker → Talker → Code2Wav、AR/DiT → VAE）与集群 Stage 副本协调是 vLLM-Omni 相比主仓单阶段推理最核心的新增前端/控制面能力，演进按 **P0 先止损 → P2/P3 并入轨道 A 全 Rust** 推进：
 
 - **P0 短期止损（轻量 Python `spawn` + 事件驱动）**：[Coordinator 启动代码](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/distributed/omni_coordinator/runtime.py#L54-L68)目前优先 `fork`（注释 L66 指出 `spawn` 会导入沉重模型栈），[广播端](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/distributed/omni_coordinator/omni_coordinator.py#L65)存在 100 ms 硬编码节流，[成员管理器](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/engine/membership_controller.py#L42)有 500 ms 轮询周期。P0 先将其拆为仅 `import zmq` 的轻量 `spawn`-safe Python 入口，并将成员增删改为事件立即推送，同时消除 [Diffusion 发送端](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/stage_diffusion_client.py#L380)的 100 ms 重试与[结果轮询](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/engine/orchestrator.py#L1715)的 1 ms 休眠空转。
 - **P2 / P3 终态收口（并入轨道 A `vllm-omni-rs` 的 Rust crates）**：不再另起独立守护进程 `omni-coordd` 造成双进程打包税，而是将 **`omni-orchestrator`**（Multi-Stage DAG 拓扑调度、跨阶段流式桥接、单主全双工 `journal` 与原子打断）和 **`omni-coordinator`**（Stage 副本注册、版本化成员快照广播、健康检查与路由分发）直接作为 Rust crates 编译进轨道 A `vllm-omni-rs`，与上游 `vllm-engine-core-client` 和 `omni-wire-schema` 零拷贝衔接，彻底消除 Python `asyncio` 事件循环与多进程 `fork/spawn` 隐患。
 
 <a id="fig-23"></a>
 
-**图 26　成员变化与路由快照的可观测时间点**（P0 轻量事件推送 → P3 终态 `omni-coordinator` Rust 化）
+**图 17　成员变化与路由快照的可观测时间点**（P0 轻量事件推送 → P3 终态 `omni-coordinator` Rust 化）
 
 ```mermaid
 flowchart LR
@@ -1040,7 +807,7 @@ flowchart LR
 
 ### 4.4 后端统一 Rust 调度、KV / WorldKV 与跨阶段连接控制面
 
-对应 **[图 16](#overall)** 右列轨道 B，终极目标架构下**后端所有控制面内核均统一至 Rust（纯核心 + 薄 PyO3，`panic = "unwind"`），唯一保留在下方的是 `Python Worker & Model Runner` 与成熟原生设备库**。相比上游 **[图 15](#fig-30)**，各模块严格区分“复用上游”与“Omni 新增”：
+对应 **[图 7](#overall)** 右列轨道 B，终极目标架构下**后端所有控制面内核均统一至 Rust（纯核心 + 薄 PyO3，`panic = "unwind"`），唯一保留在下方的是 `Python Worker & Model Runner` 与成熟原生设备库**。相比上游 **[图 6](#fig-30)**，各模块严格区分“复用上游”与“Omni 新增”：
 
 | 模块 | 来源归属与落地阶段 | 架构设计与演进边界 |
 |---|---|---|
@@ -1062,7 +829,7 @@ flowchart LR
 
 <a id="fig-24"></a>
 
-**图 27　双轨构建产物与启动期一次性选择**
+**图 18　双轨构建产物与启动期一次性选择**
 
 ```mermaid
 flowchart TB
@@ -1104,7 +871,7 @@ flowchart TB
 
 <a id="fig-25"></a>
 
-**图 28　实例级灰度与安全回滚**（启动期锁定后端，异常时按实例摘流回滚而非请求中途切协议）
+**图 19　实例级灰度与安全回滚**（启动期锁定后端，异常时按实例摘流回滚而非请求中途切协议）
 
 ```mermaid
 flowchart TB
@@ -1125,13 +892,13 @@ flowchart TB
 
 <a id="delivery-1"></a>
 
-### 6.1 四阶段演进路线图（从 P0 止损收敛至图 16 终极全 Rust 架构）
+### 6.1 四阶段演进路线图（从 P0 止损收敛至图 7 终极全 Rust 架构）
 
-**当前进度**　已完成源码核对、上游双轨分析（[图 15](#fig-30)）与全场景实测（[1.4 节](#paths)），后续按以下四阶段收敛至终极架构（[图 16](#overall)）：
+**当前进度**　已完成源码核对、上游双轨分析（[图 6](#fig-30)）与全场景实测（[1.4 节](#paths)），后续按以下四阶段收敛至终极架构（[图 7](#overall)）：
 
 <a id="fig-26"></a>
 
-**图 29　从 P0 纯 Python / GPU 止损到图 16 终极全 Rust 架构的四阶段演进**
+**图 20　从 P0 纯 Python / GPU 止损到图 7 终极全 Rust 架构的四阶段演进**
 
 ```mermaid
 flowchart TB
@@ -1155,7 +922,7 @@ flowchart TB
 | **阶段 0（P0）· 纯 Python/GPU 止损基线** | 2–3 周 | 性能、音视频、运行时 | 落地 GPU `.contiguous()`、去 `tobytes()`、跨两跳 SHM 句柄透传与显式释放、音频连续流缓存、`journal` 去重、轻量 `spawn` 协调器、线程池 SHA-256 与 `bisect` 内存池；固化剔除预热的 P50/P95/P99 硬基线 `B`，并清理 `OmniARScheduler` 中针对上游 KV 的内部 monkey-patch |
 | **阶段 1（P1）· 轨道 B 首个 Rust 热点** | 3–4 周 | 音视频、运行时、CI | 建立独立 `rust-native/` Workspace（`panic = "unwind"`），交付已实测过关的 **`omni-audio-core` + `omni-audio-py`**（单核全双工上限 `145→300` 路，误差 ≤ 1 LSB），打通 `maturin` 打包、`abi3`/free-threaded 回退与显式释放门禁 |
 | **阶段 2（P2）· 对齐上游双轨核心** | 4–6 周 | 前端、调度、KV、多模态 | ① 建立 `rust-frontend/`（`panic = "abort"`），随上游 `#74422/#74449/#53452` 装配 **`vllm-omni-rs`** + `omni-api-routes` + `omni-media-pipeline` + `omni-wire-schema` + `omni-orchestrator`（一期）；② 后端去继承化接入上游 **`#66862`（AR Scheduler）** 与 **`#72882`（`vllm-kv-cache`）**；③ 独立交付 **`omni-worldkv-core + -py`**（差分 fuzzing 验收） |
-| **阶段 3（P3 终态）· 全 Rust 控制面一致性收口** | 4–6 周 | 调度、分布式、发布 | 将 **`omni-diffusion-scheduler`**（统一 AR/Diffusion Rust EngineCore 契约）、**`omni-stage-connector + omni-host-runtime`**（SHM/RDMA/Mooncake 路由与并行校验调度）及 **`omni-coordinator`** 收口入双轨 Rust；完成 `#72769` `auto` 兼容矩阵、CI Schema 双向门禁与实例级灰度回滚演练，达成 **[图 16](#overall)** 终极形态 |
+| **阶段 3（P3 终态）· 全 Rust 控制面一致性收口** | 4–6 周 | 调度、分布式、发布 | 将 **`omni-diffusion-scheduler`**（统一 AR/Diffusion Rust EngineCore 契约）、**`omni-stage-connector + omni-host-runtime`**（SHM/RDMA/Mooncake 路由与并行校验调度）及 **`omni-coordinator`** 收口入双轨 Rust；完成 `#72769` `auto` 兼容矩阵、CI Schema 双向门禁与实例级灰度回滚演练，达成 **[图 7](#overall)** 终极形态 |
 
 每一阶段均以可复现端到端基准、双向 Schema 黄金测试与确定性种子差分 fuzzing 为退出门禁；前一阶段收益未固化前不跳级铺开后续模块。
 
@@ -1173,7 +940,7 @@ flowchart TB
 
 <a id="fig-27"></a>
 
-**图 30　世界模型端到端测量点**（控制事件与下一块可能错位，需要记录真正应用的块号）
+**图 21　世界模型端到端测量点**（控制事件与下一块可能错位，需要记录真正应用的块号）
 
 ```mermaid
 sequenceDiagram
@@ -1235,7 +1002,7 @@ sequenceDiagram
 
 <a id="fig-14"></a>
 
-**图 31　上游 `auto` 默认化与单端口扩展回退策略**
+**图 22　上游 `auto` 默认化与单端口扩展回退策略**
 
 ```mermaid
 flowchart LR
