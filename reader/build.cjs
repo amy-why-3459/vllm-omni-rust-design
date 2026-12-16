@@ -81,7 +81,7 @@ function build(diagrams){
       const short={architecture:'总体目标架构',decision:'模块决策矩阵与评测口径',modules:'核心模块详细设计',
         release:'构建、打包与多平台 CI/CD',upstream:'与上游双轨 Rust 协同','python-pain':'Python 运行时痛点',measurements:'实测 · 全双工语音与音频',
         'shm-results':'实测 · 实时世界模型两跳','offline-results':'实测 · 离线 Diffusion',paths:'三类场景与实测证据','architecture-1':'Omni 终极目标全景',transport:'跨跳 SHM 与防漂移',
-        'services-4':'多阶段编排与协调','services-5':'统一调度、KV 与连接面'}[id]||parts[2];
+        services:'音频核、媒体与单端口前端','services-4':'多阶段编排与协调','services-5':'后端轨道 B 控制面'}[id]||parts[2];
       chapterLinks.push('<a'+(h.length>2?' class="sub"':'')+' href="#'+id+'"><span>'+sign+'</span><em>'+md.renderInline(short)+'</em></a>');
     }
     const extra=alias[id]?'<div class="alias" id="'+alias[id]+'"></div>\n\n':'';
