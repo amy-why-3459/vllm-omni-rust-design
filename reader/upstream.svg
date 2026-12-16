@@ -1,0 +1,228 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="820" viewBox="0 0 1440 820" role="img" aria-labelledby="title desc">
+<title id="title">上游 vLLM 双轨 Rust 模块架构、可复用组件与进行中演进（2026-12-16 核实）</title>
+<desc id="desc">以模块化分层框图展示上游 vLLM 的启动裁决层、下游编译扩展契约、轨道 A 独立前端六层 crate 与可复用 SHM/MM 缓存组件、以及右侧 Python EngineCore 与轨道 B 进程内 PyO3 内核轨，并明确标注每个模块处于已合入还是进行中（PR/RFC）状态。</desc>
+<defs>
+  <marker id="arr-gray" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+    <path fill="#526b82" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <marker id="arr-gray-bi" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse">
+    <path fill="#526b82" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <marker id="arr-teal" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+    <path fill="#0f766e" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <marker id="arr-amber" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+    <path fill="#b45309" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <style>
+    text { font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; }
+    .title { font-size: 22px; font-weight: 700; fill: #10263b; text-anchor: middle; }
+    .sub { font-size: 12.5px; fill: #586f84; text-anchor: middle; }
+    .sec-hd { font-size: 15px; font-weight: 700; }
+    .sec-sub { font-size: 11.5px; fill: #5a7084; font-weight: 500; }
+    .mod-hd { font-size: 14px; font-weight: 700; fill: #132c44; }
+    .mod-txt { font-size: 11.5px; fill: #355068; }
+    .mod-code { font-family: "SFMono-Regular", Consolas, monospace; font-size: 11.5px; font-weight: 700; fill: #0f3d5e; }
+    .badge-ok-bg { fill: #dcfce7; stroke: #16a34a; stroke-width: 1; }
+    .badge-ok-tx { font-size: 10.5px; font-weight: 700; fill: #166534; text-anchor: middle; }
+    .badge-wip-bg { fill: #fef3c7; stroke: #d97706; stroke-width: 1; }
+    .badge-wip-tx { font-size: 10.5px; font-weight: 700; fill: #92400e; text-anchor: middle; }
+    .badge-bug-bg { fill: #fee2e2; stroke: #dc2626; stroke-width: 1; }
+    .badge-bug-tx { font-size: 10.5px; font-weight: 700; fill: #991b1b; text-anchor: middle; }
+    .badge-use-bg { fill: #ccfbf1; stroke: #0d9488; stroke-width: 1; }
+    .badge-use-tx { font-size: 10.5px; font-weight: 700; fill: #115e59; text-anchor: middle; }
+    .bus-hd { font-size: 11.5px; font-weight: 700; text-anchor: middle; }
+    .bus-sub { font-size: 10.5px; fill: #4a6277; text-anchor: middle; }
+    .leg-tx { font-size: 12px; fill: #253d52; }
+  </style>
+</defs>
+
+<rect width="1440" height="820" rx="14" fill="#ffffff"/>
+
+<!-- Title -->
+<text class="title" x="720" y="34">上游 vLLM 双轨 Rust 模块架构、可复用底座与进行中演进</text>
+<text class="sub" x="720" y="54">核实基准：vllm-project/vllm@main（2026-12-16）· 实线框 = 主干已合入能力 · 虚线框 = 上游 PR / RFC 进行中</text>
+
+<!-- ==================== TOP ROW: LAUNCHER & EXTENSION ENTRY ==================== -->
+<!-- Top Left: Python Launcher & Selector -->
+<rect x="24" y="72" width="664" height="84" rx="10" fill="#eef6ff" stroke="#5b93c6" stroke-width="1.5"/>
+<text class="mod-hd" x="42" y="98">Python 启动器与前端一次性裁决层（frontend_selection.py）</text>
+<rect x="598" y="82" width="74" height="22" rx="11" class="badge-ok-bg"/>
+<text class="badge-ok-tx" x="635" y="97">已合入</text>
+<text class="mod-txt" x="42" y="121">• #72769（默认切 auto） · #72401（VLLM_USE_RUST_FRONTEND=auto） · #72400（vllm-rs frontend --dry-run）</text>
+<text class="mod-txt" x="42" y="141">• 检测到 general_plugins / endpoint_plugins 时自动回退 Python 前端，启动期锁定全进程组，不做运行中降级</text>
+
+<!-- Top Right: Downstream Compile-Time Extension Contract (Omni Integration Surface) -->
+<rect x="752" y="72" width="664" height="84" rx="10" fill="#edfaf6" stroke="#168773" stroke-width="1.6" stroke-dasharray="6,3"/>
+<text class="mod-hd" x="770" y="98" fill="#0f5145">下游编译期扩展契约（vLLM-Omni 单端口接入面 · 禁止另起独立代理）</text>
+<rect x="1318" y="82" width="84" height="22" rx="11" class="badge-wip-bg"/>
+<text class="badge-wip-tx" x="1360" y="97">主体进行中</text>
+<text class="mod-txt" x="770" y="121">• 已合入 #43774（Server::router_extension 路由挂载钩子）</text>
+<text class="mod-txt" x="770" y="141">• 进行中 #74422（run_with_frontend_extension）· RFC #74449（单端口单二进制生命周期）· #73214（多模态 Provider）</text>
+
+<!-- Connector arrows from Top Row down to Track A -->
+<path d="M356 156 V182" stroke="#526b82" stroke-width="1.8" fill="none" marker-end="url(#arr-gray)"/>
+<path d="M752 114 H720 V248 H692" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="5,3" fill="none" marker-end="url(#arr-teal)"/>
+
+<!-- ==================== LEFT MAIN DOMAIN: TRACK A (RUST FRONTEND SUBPROCESS) ==================== -->
+<rect x="24" y="186" width="664" height="548" rx="12" fill="#fffaf2" stroke="#d48c3b" stroke-width="1.8"/>
+<text class="sec-hd" x="42" y="213" fill="#7c440a">轨道 A · 上游 Rust 前端子进程（rust/ Workspace）</text>
+<text class="sec-sub" x="42" y="231">独立二进制子进程 · panic = "abort" · 零 PyO3 · 遵循 rust/AGENTS.md 严格单向分层依赖</text>
+<rect x="576" y="196" width="96" height="22" rx="11" class="badge-ok-bg"/>
+<text class="badge-ok-tx" x="624" y="211">主干已默认启用</text>
+
+<!-- Layer 1: vllm-cmd + vllm-server -->
+<rect x="42" y="246" width="628" height="94" rx="9" fill="#ffffff" stroke="#d48c3b" stroke-width="1.4"/>
+<text class="mod-code" x="56" y="268">L1 · vllm-cmd  +  vllm-server</text>
+<rect x="580" y="253" width="76" height="20" rx="10" class="badge-ok-bg"/>
+<text class="badge-ok-tx" x="618" y="267">核心已合入</text>
+<text class="mod-txt" x="56" y="289">单端口 HTTP（axum）· gRPC（tonic）· OpenAI / Chat / Metrics · 已预留 #43774 router_extension</text>
+<!-- Inner WIP sub-pills for Layer 1 -->
+<rect x="56" y="300" width="292" height="28" rx="6" fill="#fffbeb" stroke="#d97706" stroke-width="1.2" stroke-dasharray="4,3"/>
+<text class="mod-txt" x="66" y="318" fill="#92400e">进行中 #53452 · WebSocket /v1/realtime（RFC）</text>
+<rect x="360" y="300" width="296" height="28" rx="6" fill="#fffbeb" stroke="#d97706" stroke-width="1.2" stroke-dasharray="4,3"/>
+<text class="mod-txt" x="370" y="318" fill="#92400e">进行中 #69115 · /v1/audio/* STT API（RFC）</text>
+
+<!-- Down arrow L1 -> L2 -->
+<path d="M356 340 V356" stroke="#b45309" stroke-width="1.6" fill="none" marker-end="url(#arr-amber)"/>
+
+<!-- Layer 2: vllm-chat -->
+<rect x="42" y="360" width="628" height="74" rx="9" fill="#ffffff" stroke="#d48c3b" stroke-width="1.4"/>
+<text class="mod-code" x="56" y="382">L2 · vllm-chat（含 llm-multimodal 多模态媒体预处理）</text>
+<rect x="580" y="367" width="76" height="20" rx="10" class="badge-ok-bg"/>
+<text class="badge-ok-tx" x="618" y="381">核心已合入</text>
+<text class="mod-txt" x="56" y="402">多模态请求组装、图像/音频占位符展开，对接主机缓存与共享内存对象存储</text>
+<rect x="56" y="408" width="466" height="20" rx="5" fill="#fffbeb" stroke="#d97706" stroke-width="1" stroke-dasharray="4,2"/>
+<text class="mod-txt" x="64" y="422" fill="#92400e">进行中 #73214 · MultimodalProcessorProvider 可插拔多模态处理器（PR/RFC）</text>
+
+<!-- Down arrow L2 -> L3 -->
+<path d="M356 434 V450" stroke="#b45309" stroke-width="1.6" fill="none" marker-end="url(#arr-amber)"/>
+
+<!-- Layer 3: vllm-text + vllm-llm -->
+<rect x="42" y="454" width="628" height="70" rx="9" fill="#ffffff" stroke="#d48c3b" stroke-width="1.4"/>
+<text class="mod-code" x="56" y="476">L3 · vllm-text  →  vllm-llm</text>
+<rect x="580" y="461" width="76" height="20" rx="10" class="badge-ok-bg"/>
+<text class="badge-ok-tx" x="618" y="475">核心已合入</text>
+<text class="mod-txt" x="56" y="496">纯 Rust 分词与增量反分词、Token 生命周期管理、请求取消与超时控制</text>
+<rect x="56" y="501" width="416" height="19" rx="5" fill="#fffbeb" stroke="#d97706" stroke-width="1" stroke-dasharray="4,2"/>
+<text class="mod-txt" x="64" y="514" fill="#92400e">进行中 #53454 · Llm / EngineClient 可恢复流式输入会话（PR）</text>
+
+<!-- Down arrow L3 -> L4 -->
+<path d="M356 524 V540" stroke="#b45309" stroke-width="1.6" fill="none" marker-end="url(#arr-amber)"/>
+
+<!-- Layer 4: vllm-engine-core-client -->
+<rect x="42" y="544" width="628" height="58" rx="9" fill="#ffffff" stroke="#d48c3b" stroke-width="1.4"/>
+<text class="mod-code" x="56" y="566">L4 · vllm-engine-core-client</text>
+<rect x="488" y="551" width="84" height="20" rx="10" class="badge-bug-bg"/>
+<text class="badge-bug-tx" x="530" y="565">警示 #68343</text>
+<rect x="580" y="551" width="76" height="20" rx="10" class="badge-ok-bg"/>
+<text class="badge-ok-tx" x="618" y="565">已合入</text>
+<text class="mod-txt" x="56" y="588">纯 Rust zeromq 0.7 + MessagePack 控制帧通信；须防 NixlStats 9 vs 7 字段 Schema 漂移</text>
+
+<!-- Reusable Data-Plane Sub-Modules (Highlighted Teal) -->
+<rect x="42" y="614" width="628" height="106" rx="10" fill="#e6f7f3" stroke="#0f766e" stroke-width="1.6"/>
+<text class="mod-hd" x="56" y="636" fill="#0d4e46">上游已沉淀的可复用数据面模块（Omni 直接对齐/复用）</text>
+<rect x="564" y="620" width="94" height="21" rx="10.5" class="badge-use-bg"/>
+<text class="badge-use-tx" x="611" y="634">已合入 · 可复用</text>
+
+<rect x="56" y="646" width="322" height="62" rx="7" fill="#ffffff" stroke="#14b8a6" stroke-width="1.2"/>
+<text class="mod-code" x="68" y="666" fill="#0f5145">vllm-shm-object-storage</text>
+<text class="mod-txt" x="68" y="684">单写多读 POSIX SHM 环形缓冲 · 4B reader_count</text>
+<text class="mod-txt" x="68" y="700">HMAC-SHA256 句柄防伪 · 满池自动回退内联</text>
+
+<rect x="390" y="646" width="266" height="62" rx="7" fill="#ffffff" stroke="#14b8a6" stroke-width="1.2"/>
+<text class="mod-code" x="402" y="666" fill="#0f5145">vllm-mm-cache</text>
+<text class="mod-txt" x="402" y="684">跨请求多模态主机缓存与内容寻址</text>
+<text class="mod-txt" x="402" y="700">≤30B SHM 命名规范（兼容 macOS）</text>
+
+<!-- ==================== CENTER IPC BRIDGE ==================== -->
+<!-- ZMQ Control Frame Arrow (L4 <-> EngineCore) -->
+<path d="M688 573 H750" stroke="#526b82" stroke-width="2.2" fill="none" marker-start="url(#arr-gray-bi)" marker-end="url(#arr-gray)"/>
+<rect x="692" y="534" width="56" height="32" rx="5" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
+<text class="bus-hd" x="720" y="548" fill="#1e3a5f">ZMQ</text>
+<text class="bus-sub" x="720" y="561">控制+句柄</text>
+
+<!-- SHM Zero-Copy Data Path Arrow -->
+<path d="M688 676 H750" stroke="#0f766e" stroke-width="2.2" stroke-dasharray="5,3" fill="none" marker-end="url(#arr-teal)"/>
+<rect x="692" y="637" width="56" height="32" rx="5" fill="#ecfdf5" stroke="#14b8a6" stroke-width="1"/>
+<text class="bus-hd" x="720" y="651" fill="#0f5145">SHM</text>
+<text class="bus-sub" x="720" y="664">零拷贝读</text>
+
+<!-- ==================== RIGHT MAIN DOMAIN: PYTHON ENGINE + TRACK B ==================== -->
+<rect x="752" y="186" width="664" height="548" rx="12" fill="#f6faff" stroke="#5b93c6" stroke-width="1.8"/>
+<text class="sec-hd" x="770" y="213" fill="#173a5e">Python 推理执行域  +  轨道 B 进程内内核轨（物理隔离）</text>
+<text class="sec-sub" x="770" y="231">主调度与模型留 Python · 进程内 PyO3 独立 Workspace（panic = "unwind" · 沿用宿主 allocator）</text>
+
+<!-- Right Top: Python EngineCore & Worker -->
+<rect x="770" y="246" width="628" height="196" rx="10" fill="#ffffff" stroke="#5b93c6" stroke-width="1.5"/>
+<text class="mod-hd" x="786" y="270">Python EngineCore / Worker 主体（模型执行、调度与设备运行时）</text>
+<rect x="1312" y="254" width="72" height="20" rx="10" class="badge-ok-bg"/>
+<text class="badge-ok-tx" x="1348" y="268">生产主干</text>
+<text class="mod-txt" x="786" y="292">PyTorch 模型执行 · CUDA Graph · Triton / FlashInfer 算子 · 异步输出与设备事件流</text>
+
+<!-- Inner Python SHM WIP modules inside EngineCore -->
+<rect x="786" y="304" width="596" height="124" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="5,3"/>
+<text class="mod-hd" x="800" y="325" style="font-size:12.5px" fill="#334155">Python SHM 传输优化与实战教训（均为上游进行中 PR）</text>
+<rect x="1282" y="310" width="88" height="20" rx="10" class="badge-wip-bg"/>
+<text class="badge-wip-tx" x="1326" y="324">PR 进行中</text>
+
+<rect x="800" y="336" width="184" height="80" rx="6" fill="#fffbeb" stroke="#d97706" stroke-width="1.1" stroke-dasharray="4,2"/>
+<text class="mod-code" x="810" y="355" fill="#92400e">#68400 ShmTensorArena</text>
+<text class="mod-txt" x="810" y="373">固定大槽配置压测警示：</text>
+<text class="mod-txt" x="810" y="390">67–72% 回退复制，</text>
+<text class="mod-txt" x="810" y="406">6GiB 池端到端仅 +0.8%</text>
+
+<rect x="994" y="336" width="184" height="80" rx="6" fill="#fffbeb" stroke="#d97706" stroke-width="1.1" stroke-dasharray="4,2"/>
+<text class="mod-code" x="1004" y="355" fill="#92400e">#72064 并行切片 copy_</text>
+<text class="mod-txt" x="1004" y="373">ThreadPoolExecutor</text>
+<text class="mod-txt" x="1004" y="390">8 MiB 分片并发拷贝，</text>
+<text class="mod-txt" x="1004" y="406">Omni 400MiB 已复现 17.7×</text>
+
+<rect x="1188" y="336" width="182" height="80" rx="6" fill="#fffbeb" stroke="#d97706" stroke-width="1.1" stroke-dasharray="4,2"/>
+<text class="mod-code" x="1198" y="355" fill="#92400e">#73430 按需 SHM 溢出</text>
+<text class="mod-txt" x="1198" y="373">MessageQueue 突发大块</text>
+<text class="mod-txt" x="1198" y="390">按需建段用完即 unlink，</text>
+<text class="mod-txt" x="1198" y="406">避免预占数 GB /dev/shm</text>
+
+<!-- Call arrow EngineCore <-> Track B -->
+<path d="M1084 442 V468" stroke="#b45309" stroke-width="1.8" stroke-dasharray="5,3" fill="none" marker-end="url(#arr-amber)"/>
+<text class="bus-sub" x="1210" y="459" fill="#92400e">同进程 FFI · 整层接管可变状态（零镜像）</text>
+
+<!-- Right Bottom: Track B In-Process PyO3 Kernel Track (ALL IN PROGRESS!) -->
+<rect x="770" y="472" width="628" height="248" rx="10" fill="#fff8eb" stroke="#d97706" stroke-width="1.7" stroke-dasharray="6,3"/>
+<text class="sec-hd" x="786" y="497" fill="#7c440a">轨道 B · 进程内纯 Rust 核 + 薄 PyO3 绑定范式</text>
+<text class="sec-sub" x="786" y="515">panic = "unwind" · 零 PyObject 引用 · 差分 fuzzing · 吸取早期 #40459 碎片 FFI 失败教训</text>
+<rect x="1282" y="481" width="102" height="22" rx="11" class="badge-wip-bg"/>
+<text class="badge-wip-tx" x="1333" y="496">RFC / PR 进行中</text>
+
+<!-- Track B Module 1: KV Cache Manager -->
+<rect x="786" y="528" width="596" height="86" rx="8" fill="#ffffff" stroke="#d97706" stroke-width="1.3" stroke-dasharray="5,3"/>
+<text class="mod-code" x="800" y="550" fill="#92400e">RFC #72875 / PR #72882 · vllm-kv-cache + -py（纯核 + 薄 PyO3）</text>
+<rect x="1294" y="535" width="76" height="20" rx="10" class="badge-wip-bg"/>
+<text class="badge-wip-tx" x="1332" y="549">PR 进行中</text>
+<text class="mod-txt" x="800" y="572">• 整层下沉 KVCacheManager：同算法实测 8.97 ms → 1.71 ms（5.2×），配确定性种子差分 fuzzing</text>
+<text class="mod-txt" x="800" y="592">• Omni 借鉴：轨道 B 音频融合（omni-audio-core / -py）与未来 WorldKV 严格沿用此双 crate 范式</text>
+
+<!-- Track B Module 2: Rust EngineCore -->
+<rect x="786" y="624" width="596" height="82" rx="8" fill="#ffffff" stroke="#d97706" stroke-width="1.3" stroke-dasharray="5,3"/>
+<text class="mod-code" x="800" y="646" fill="#92400e">PR #66862 · rust_core（Rust EngineCore 调度器 / KV 管理器 / 连接器）</text>
+<rect x="1294" y="631" width="76" height="20" rx="10" class="badge-wip-bg"/>
+<text class="badge-wip-tx" x="1332" y="645">PR 进行中</text>
+<text class="mod-txt" x="800" y="668">• 单主所有权 + 与 Python 逐位等价（bitwise parity），验证了“纯核不依赖 libpython”的可测试性</text>
+<text class="mod-txt" x="800" y="688">• 替代早期 #40459 仅包 BlockPool 的碎片 FFI 路线；Omni 持续跟踪，不重复自研离散前缀缓存</text>
+
+<!-- ==================== BOTTOM LEGEND STRIP ==================== -->
+<rect x="24" y="750" width="1392" height="52" rx="9" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+
+<rect x="44" y="766" width="56" height="20" rx="10" class="badge-ok-bg"/>
+<text class="badge-ok-tx" x="72" y="780">已合入</text>
+<text class="leg-tx" x="108" y="780">上游 main 已落地（默认 auto / 前端六层 / SHM / MM Cache / #43774）</text>
+
+<rect x="526" y="766" width="76" height="20" rx="10" class="badge-wip-bg"/>
+<text class="badge-wip-tx" x="564" y="780">进行中/RFC</text>
+<text class="leg-tx" x="610" y="780">虚线框：上游开放 PR/RFC（#74422/#74449/#73214/#53452/#72875 等，Omni 跟踪不提前硬绑）</text>
+
+<rect x="1146" y="766" width="66" height="20" rx="10" class="badge-use-bg"/>
+<text class="badge-use-tx" x="1179" y="780">直接复用</text>
+<text class="leg-tx" x="1220" y="780">Omni 优先复用/对接组件</text>
+</svg>

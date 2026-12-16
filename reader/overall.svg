@@ -75,7 +75,7 @@
 
   <rect x="708" y="128" width="232" height="82" rx="10"/>
   <text x="824" y="153">vllm-omni-native（P1）</text>
-  <text class="note" x="824" y="175">融合音频 SIMD · 离线浮点帧</text>
+  <text class="note" x="824" y="175">融合音频 SIMD（已通过实测）</text>
   <text class="note" x="824" y="196">纯核 + 薄 PyO3 · 零 PyObject</text>
 
   <rect x="708" y="444" width="232" height="68" rx="10"/>

@@ -720,7 +720,7 @@ xychart-beta
 
 <a id="fig-30"></a>
 
-**图 19　上游 vLLM 的双轨 Rust 架构与可复用组件**（橙色为上游 Rust 前端与内核组件，蓝色为 Python，虚线为启动/扩展关系）
+**图 19　上游 vLLM 的双轨 Rust 模块架构、可复用底座与进行中演进**（实线框与绿标为 `vllm@main` 已合入能力，虚线框与琥珀标为上游开放 PR / RFC 进行中模块；阅读版采用独立高清模块化 SVG 渲染）
 
 ```mermaid
 flowchart TB
