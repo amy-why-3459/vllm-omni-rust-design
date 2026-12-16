@@ -1,0 +1,161 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="description" content="vLLM-Omni Rust 混合架构重构设计文档。@@N@@ 张图展示实时世界模型、全双工语音与离线 Diffusion 的数据路径、性能证据和迁移方案。"><title>vLLM-Omni Rust 混合架构重构设计文档</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><style>*{box-sizing:border-box}html{scroll-padding-top:80px;scroll-behavior:auto}body{margin:0;background:#f9faf8;color:#223a4d;font:16px/1.88 "Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif;--ink:#122f44;--accent:#096d68;--rule:#d9e3e4;--light:#edf5f3;overflow-wrap:anywhere}
+a{color:var(--accent);text-decoration:underline;text-decoration-color:#9dc4c0;text-underline-offset:4px}a:hover{color:#003b3d;text-decoration-color:currentColor}
+button{font:inherit;line-height:1.4;background:transparent;color:inherit;border:0;cursor:pointer;padding:0}button:hover{color:#087a74}button:focus-visible,a:focus-visible{outline:2px solid #208b84;outline-offset:3px}code,pre,nav span,figcaption b{font-family:"SFMono-Regular",Consolas,"Liberation Mono",monospace}header{position:sticky;z-index:5;top:0;background:#fff;border-bottom:1px solid var(--rule)}
+.bar{max-width:1440px;margin:auto;height:62px;padding:0 4%;display:flex;align-items:center;gap:22px;font-size:14px}
+.mark{display:flex;gap:10px;align-items:center;color:var(--ink);font:700 20px Arial,sans-serif;letter-spacing:-.5px}
+.grow{flex:1}.strip{border-left:1px solid #cad8d9;padding-left:22px;color:#647783}.mark,.src,nav a,footer a{text-decoration:none}.bar button,.tools button{border:1px solid #cadada;border-radius:6px;font-size:14px;padding:6px 12px;background:white}
+.progress{height:2px;position:absolute;bottom:-1px;width:0;background:#17877c}.mobile{display:none}
+.layout{display:grid;grid-template-columns:242px minmax(0,1fr);gap:clamp(32px,5vw,80px);max-width:1440px;padding:0 4%;margin:auto}aside{position:sticky;top:65px;height:calc(100vh - 65px);overflow-y:auto;padding:41px 4px 32px 0;scrollbar-width:thin}
+.tabs{display:flex;gap:22px;margin:0 0 18px 7px;border-bottom:1px solid var(--rule);font-size:14px;font-weight:600}.tabs button{border-bottom:2px solid transparent;padding:0 2px 11px;color:#607587}.tabs [aria-pressed=true]{color:var(--accent);border-bottom-color:var(--accent)}nav a{display:grid;grid-template-columns:22px 1fr;gap:6px;font-size:14px;color:#43586a;padding:10px 8px;border-radius:6px;line-height:1.5;margin:2px 0}
+nav a span{color:#698790;font-size:12px;padding-top:2px}nav em{font-style:normal}nav a.active,nav a:hover{background:#e6f1ed;color:#005d58}nav a.active{font-weight:700}nav code{font-size:11px}.repo{font-size:12px;color:#697a86;border-top:1px solid var(--rule);margin:20px 12px 0 6px;padding:16px 2px}
+main{min-width:0;padding:44px 0 60px;max-width:970px}h1,h2,h3,strong{color:var(--ink)}h1,h2,h3{line-height:1.45;letter-spacing:-.02em;text-wrap:pretty}h1{font-size:clamp(28px,2.65vw,40px);margin:0 0 12px;font-weight:750}
+h1+p{color:#5c717d;font-size:14px;margin:0 0 28px}h1+p strong{color:#146b65}h2{font-size:27px;margin:64px 0 20px;padding-top:28px;border-top:2px solid #b3c8c9}h2#summary{margin-top:26px;padding-top:24px}h3{font-size:21px;margin:40px 0 15px}
+p{margin:13px 0}strong{font-weight:700}ul,ol{padding-left:1.55em}li{padding-left:4px;margin-bottom:9px}li::marker{color:var(--accent);font-weight:600}
+code{font-size:.91em;border-radius:4px;background:#e8efef;color:#17535b;padding:.16em .33em;overflow-wrap:anywhere}
+a code{color:inherit}pre{padding:22px 24px;background:#16354b;color:#e3f1f4;line-height:1.75;border-radius:9px;overflow:auto;font-size:14px}pre code{background:none;color:inherit;padding:0;font-size:inherit}blockquote{margin:24px 0;padding:17px 21px;border-left:4px solid #198578;background:#eaf3ef;font-size:15px}blockquote p{margin:0}figure,.tablebox{border:1px solid var(--rule);border-radius:10px;background:white;margin:24px 0;overflow:auto}
+figure{padding:18px 22px 22px;overflow:hidden}figcaption{display:flex;align-items:baseline;gap:12px;color:var(--ink);font-size:16px;font-weight:650;line-height:1.65}figcaption b{white-space:nowrap;font-size:13px;letter-spacing:.02em;color:var(--accent)}figcaption button{margin-left:auto;flex:none;color:#346d79;font-weight:400;font-size:13px}.expl{font-size:13px;line-height:1.65;color:#5b7280;margin:6px 0 0}
+.plot{display:block;width:100%;cursor:zoom-in;margin:18px 0 0;padding:18px 0 0;border-top:1px solid #ebefef}.plot img{display:block;margin:auto;max-width:100%;width:auto;max-height:755px;object-fit:contain}
+table{width:100%;border-collapse:collapse;font-size:14px;line-height:1.7;font-variant-numeric:tabular-nums}th{background:#e6f0ef;text-align:left;color:#143e48;font-weight:650;white-space:normal}td,th{padding:12px 15px;border-bottom:1px solid #e2eaea;vertical-align:top;min-width:95px;word-break:normal;overflow-wrap:break-word}td:first-child{color:var(--ink);font-weight:550;min-width:120px}tr:last-child td{border-bottom:0}tr:nth-child(even) td{background:#fbfdfc}tr:hover td{background:#f1f7f5}td code{overflow-wrap:anywhere}footer{display:flex;justify-content:space-between;padding:18px 0 0;margin-top:42px;border-top:1px solid var(--rule);font-size:13px;color:#617483}
+dialog{width:97vw;height:95vh;max-width:97vw;max-height:95vh;padding:0;border:0;border-radius:10px;color:var(--ink);overflow:hidden}dialog[open]{display:flex;flex-direction:column}dialog::backdrop{background:#081e32bb}.tools{display:flex;align-items:center;padding:12px 18px;border-bottom:1px solid var(--rule);gap:8px}.tools strong{font-size:15px;margin-right:auto}.tools button{flex:none}.stage{flex:1;overflow:auto;display:flex;padding:16px;min-height:0}.stage img{display:block;flex:none;margin:auto;height:auto;object-fit:contain}html:has(dialog[open]){overflow:hidden}
+@media(max-width:1020px){.layout{display:block;padding:0 5%}main{margin:auto}.mobile{display:block}aside{display:none;position:fixed;top:62px;left:0;z-index:4;width:min(370px,90vw);padding:24px;background:white;border-right:1px solid var(--rule);box-shadow:10px 18px 32px #172e4314}aside.on{display:block}.bar{padding:0 5%;gap:16px}}
+@media(max-width:650px){body{font-size:15px;line-height:1.82}main{padding:25px 0 50px}.bar{height:55px;gap:10px}.strip{display:none}.bar button,.src{font-size:12px;padding:5px 8px}.src{padding:0}.mark{font-size:16px;gap:4px}.mark svg{width:18px}aside{top:55px;height:calc(100vh - 55px)}h1{font-size:26px}h1+p{font-size:13px}h2{font-size:22px;margin-top:42px;padding-top:19px}h3{font-size:18px;margin-top:30px}figure{padding:14px 12px}figcaption{gap:7px;font-size:14px}.plot{margin-top:12px;padding-top:12px}.expl{font-size:12px}table{min-width:630px;font-size:13px}td,th{padding:10px 12px}.tools{flex-wrap:wrap;gap:6px;padding:8px}.tools strong{width:100%;line-height:1.4}.stage{padding:7px}.tools button{padding:4px 10px}.repo{margin-bottom:42px}.tablebox{scrollbar-width:thin}}
+@media print{@page{size:A4;margin:15mm}body{background:white;font-size:10.5pt;line-height:1.65}header,aside,figcaption button,dialog,footer{display:none!important}.layout,main{display:block;margin:0;padding:0;max-width:none}h1{font-size:22pt}h2{font-size:16pt}h3{font-size:13pt}h2,h3{break-after:avoid}figure,pre,tr{break-inside:avoid}figure,.tablebox,pre{overflow:visible}.plot img{max-height:202mm}table{font-size:8pt;min-width:0}th,td,td:first-child{min-width:0;padding:6px 7px}pre{white-space:pre-wrap;background:white;color:#153342}a{text-decoration:none}*{print-color-adjust:exact}}
+@media screen and (max-width:650px){
+.tablebox:has(.readable){overflow:visible;margin:20px 0;border:none;background:transparent}
+table.readable,table.readable tbody,table.readable tr{display:block;min-width:0;width:100%}
+table.readable thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+table.readable tr{margin-bottom:12px;background:white;border:1px solid var(--rule);border-radius:9px;overflow:hidden}
+table.readable td,table.readable tr:hover td{display:grid;grid-template-columns:34% minmax(0,1fr);gap:12px;align-items:start;min-width:0;padding:9px 12px;background:white;border:0;text-align:left!important;overflow-wrap:anywhere}
+table.readable td::before{content:attr(data-label);font-size:12px;color:#506c79;font-weight:500;overflow-wrap:anywhere}
+table.readable td:first-child,table.readable tr:hover td:first-child{background:#e8f2ef;color:#134345;font-weight:700}
+table.readable td:not(:first-child)+td{border-top:1px solid #edf2f0}
+table.readable td:first-child::before{color:#1e625e}
+}
+.bar .jump,.atlas,.quickstart{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.bar .jump a,.repo-link,.atlas a,.quickstart a{display:inline-block;margin:0;text-decoration:none;font-size:14px;color:#285064;white-space:nowrap;padding:5px 4px}
+.bar .jump a:hover,.atlas a:hover,.quickstart a:hover,.repo-link:hover{color:#056459;background:#e6f2ef}
+.bar .jump a:first-child,.quickstart a:first-child{color:#07685e;font-weight:700}
+.quickstart a,.atlas a{font-size:14px;padding:5px 12px;border:1px solid #cee0df;background:#fff;border-radius:7px}
+.quickstart a:first-child{background:#096d68;color:white;border-color:#096d68}
+.quickstart{margin:0 0 28px;gap:10px}.atlas{margin-top:26px;gap:10px}.atlas strong{margin-right:auto;font-size:20px}.atlas+figure{margin-top:14px}
+kbd{color:#506c79;font:12px Consolas,monospace;background:#f0f5f4;padding:2px 4px}
+#findbox{max-width:min(700px,94vw);height:auto;max-height:80vh;margin:10vh auto auto}
+.findbar{display:flex;gap:16px;padding:16px;border-bottom:1px solid var(--rule)}
+.findbar input{font:inherit;min-width:0;flex:1;border:1px solid #bfd1cf;border-radius:6px;padding:6px 12px}
+#matches{overflow:auto;padding:8px 16px 20px}#matches a{display:block;padding:12px;text-decoration:none;border-bottom:1px solid #e6edeb;line-height:1.6}
+#matches a:hover,#matches a:focus{background:#e9f3ef}#matches small{display:block;color:#546f7e;margin-top:4px}
+.plot img{height:auto}
+@media(max-width:1150px){.bar .jump{gap:7px}.bar{gap:12px}.bar kbd{display:none}}
+@media(max-width:1020px){.bar .jump{display:none}}
+@media(max-width:650px){.bar .repo-link,.bar #print{display:none}.bar{gap:8px}.atlas strong{width:100%;font-size:17px}.quickstart,.atlas{gap:6px}.quickstart a,.atlas a{font-size:12px;padding:4px 7px} .bar .src{font-size:12px}.bar .mark{white-space:nowrap}}
+@media(max-width:360px){.bar .src{display:none}}
+@media print{.quickstart,.atlas,#findbox{display:none!important}}
+h4{font-size:18px;line-height:1.55;color:#173d58;margin:35px 0 12px}
+h2#background{margin-top:28px}
+#sec .sub{margin-left:6px;padding:5px 0 5px 8px;grid-template-columns:27px 1fr;font-size:13px;line-height:1.5}
+#sec .sub span{font-size:11px}
+.atlas button{font-size:14px;line-height:1.6;color:#285064;padding:5px 10px;border:1px solid #c7dada;background:white;border-radius:7px}
+.atlas button[aria-pressed=true]{background:#096d68;color:white;border-color:#096d68}
+.atlas button:hover{box-shadow:0 0 0 2px #a0cec9}
+.atlas{gap:7px}
+#overall figure,#otherView{margin:14px 0 16px}
+#otherView{border:1px solid var(--rule);border-radius:10px;background:white;padding:18px 22px 22px}
+#otherView>a{display:block;text-align:center;font-size:14px;margin-top:12px}
+#otherView img{max-height:680px}
+#overall .plot{padding-top:12px;margin-top:10px}
+#overall .plot img{max-height:640px}
+#overall figcaption{align-items:center}
+#overall .expl{margin-top:5px}
+.alias{display:block;height:0}
+@media(max-width:760px){.atlas button{font-size:12px;padding:5px 6px}.atlas{gap:5px}.atlas button:first-of-type{margin-left:0}h4{font-size:16px}#otherView{padding:12px}}
+@media print{#otherView{display:none!important}#overall figure{display:block!important}}
+</style></head>
+<body id="top"><header><div class="bar"><button class="mobile" type="button" aria-expanded="false" aria-controls="side">目录</button>
+<a href="#top" class="mark"><svg width="24" height="25" viewBox="0 0 24 25" aria-hidden="true"><path d="M1 3h5l6 15 6-15h5l-9 20h-4Z" fill="#126b68"/><path d="M9 3h6l-3 8Z" fill="#cf8634"/></svg>vLLM-Omni</a><nav class="jump" aria-label="快捷导航"><a href="#overall">架构全景</a><a href="#measurements">CPU 实测</a><a href="#decision">模块优先级</a><a href="#delivery">验收计划</a></nav><span class="grow"></span><button id="search-open" type="button" aria-label="搜索章节与图表">搜索 <kbd>Ctrl K</kbd></button><a download="vllm_omni_rust_refactoring_design.md" href="data:text/markdown;charset=utf-8;base64,@@DOWNLOAD@@" class="src">Markdown 原文</a><button id="print">打印</button><a href="https://github.com/amy-why-3459/vllm-omni-rust-design" class="repo-link" title="GitHub 仓库">GitHub ↗</a></div><div class="progress"></div></header>
+<div class="layout"><aside id="side"><div class="tabs"><button aria-pressed="true" data-nav="sec">章节目录</button><button aria-pressed="false" data-nav="fig">图表索引</button></div>
+@@TOC@@
+<div class="repo">源码核对版本<br><code>1729151118</code></div>
+</aside>
+<main><article>@@CONTENT@@</article><footer><span>vLLM-Omni　·　Rust 混合架构设计稿</span><a href="#top">返回顶部 ↑</a></footer></main></div>
+<dialog id="findbox" aria-label="搜索章节与图表"><div class="findbar"><input id="query" type="search" autocomplete="off" placeholder="搜索章节、图表或关键词…" aria-label="搜索设计文档"><button id="dismiss">关闭</button></div><div id="matches"></div></dialog>
+<dialog id="light"><div class="tools"><strong id="desc"></strong><button id="prev" aria-label="上一图">←</button><button id="next" aria-label="下一图">→</button><button id="minus" aria-label="缩小">−</button><button id="fit">适应</button><button id="plus" aria-label="放大">＋</button><button id="close" aria-label="关闭">关闭</button></div><div class="stage"><img id="full" alt=""></div></dialog>
+<script>const $=s=>document.querySelector(s), all=s=>Array.from(document.querySelectorAll(s));
+let selected="sec",scheduled=false;const small=$(".mobile"), side=$("#side"),list={sec:all("#sec a"),fig:all("#fig a")};
+function highlight(){
+ const y=window.scrollY,h=document.documentElement.scrollHeight-window.innerHeight;
+ $(".progress").style.width=100*y/Math.max(1,h)+"%";
+ const entries=list[selected];let active=entries[0];
+ for(const link of entries){if($(link.hash).getBoundingClientRect().top<Math.min(innerHeight*.3,200))active=link}
+ if(y>=h-2)active=entries[entries.length-1];
+ entries.forEach(a=>a.classList.toggle("active",a===active));scheduled=false;
+}
+window.addEventListener("scroll",()=>{if(!scheduled){requestAnimationFrame(highlight);scheduled=true}},{passive:true});window.addEventListener("load",highlight);
+function togglenav(on){side.classList.toggle("on",on);small.setAttribute("aria-expanded",on)}
+small.onclick=()=>togglenav(!side.classList.contains("on"));
+all("[data-nav]").forEach(b=>b.onclick=()=>{selected=b.dataset.nav;all("[data-nav]").forEach(o=>{o.setAttribute("aria-pressed",o===b);$("#"+o.dataset.nav).hidden=o!==b});side.scrollTop=0;highlight()});
+all("aside a").forEach(a=>a.onclick=()=>togglenav(false));
+$("main").onclick=()=>togglenav(false);$("#print").onclick=()=>window.print();
+const figs=all("figure img"),dialog=$("#light"),stage=$(".stage"),full=$("#full");
+let current=0,scale=1;
+function size(){const pic=figs[current];let ratio=Math.min((stage.clientWidth-36)/pic.naturalWidth,(stage.clientHeight-36)/pic.naturalHeight,1.32);
+full.style.width=Math.max(1,ratio*pic.naturalWidth*scale)+"px"}
+function fit(){scale=1;size();stage.scrollLeft=stage.scrollTop=0}
+function show(i){current=(i+figs.length)%figs.length;const pic=figs[current];full.src=pic.src;full.alt=pic.alt;$("#desc").textContent=pic.alt;if(!dialog.open)dialog.showModal();fit()}
+all("[data-open]").forEach(b=>b.onclick=()=>show(+b.dataset.open-1));
+$("#close").onclick=()=>dialog.close();$("#prev").onclick=()=>show(current-1);$("#next").onclick=()=>show(current+1);$("#fit").onclick=fit;
+$("#plus").onclick=()=>{scale=Math.min(7,scale*1.35);size()};$("#minus").onclick=()=>{scale=Math.max(.4,scale/1.35);size()};
+document.addEventListener("keydown",e=>{if(e.key==="Escape")togglenav(false);if(!dialog.open)return;if(e.key==="ArrowLeft")show(current-1);if(e.key==="ArrowRight")show(current+1)});
+window.addEventListener("resize",()=>{if(dialog.open)size();highlight()});
+highlight();
+all('article table').forEach(table=>{
+ const labels=[...table.tHead.rows[0].cells].map(el=>el.textContent);
+ for(const row of table.tBodies[0].rows){[...row.cells].forEach((cell,k)=>{cell.dataset.label=labels[k];const value=document.createElement("span");while(cell.firstChild)value.appendChild(cell.firstChild);cell.appendChild(value)});}
+ table.classList.add('readable');
+});
+const finder=$("#findbox"),input=$("#query"),matches=$("#matches");
+const searchItems=all('article h2,article h3,article h4,article figure').map(el=>{
+ const title=el.tagName==='FIGURE'?el.querySelector('img').alt:el.textContent.trim();
+ let detail=el.tagName==='FIGURE'?(el.querySelector('.expl')?.textContent||''):'';
+ if(el.tagName!=='FIGURE'){let n=el.nextElementSibling;while(n&&!n.matches('h2,h3,h4,figure,section')){detail+=' '+n.textContent;n=n.nextElementSibling}}
+ return {title,detail:detail.replace(/\s+/g,' ').trim(),id:el.id}
+});
+function results(){
+ const term=input.value.trim().toLowerCase();matches.replaceChildren();
+ for(const item of searchItems){
+ const hit=item.detail.toLowerCase().indexOf(term);if(hit<0&&!item.title.toLowerCase().includes(term))continue;
+ const a=document.createElement('a');a.href='#'+item.id;a.textContent=item.title;
+ if(term&&hit>=0){const s=document.createElement('small');s.textContent=(hit>27?'…':'')+item.detail.slice(Math.max(hit-27,0),hit+62);a.appendChild(s)}
+ a.onclick=()=>{finder.close();togglenav(false)};matches.appendChild(a);
+ }
+ if(!matches.children.length)matches.textContent='没有找到相关内容，请换一个关键词。'
+}
+function openSearch(){if(dialog.open)dialog.close();if(!finder.open)finder.showModal();results();input.focus();input.select()}
+$('#search-open').onclick=openSearch;$('#dismiss').onclick=()=>finder.close();input.oninput=results;
+document.addEventListener('keydown',e=>{
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openSearch()}
+ if(finder.open&&e.target===input&&e.key==='Enter'&&!e.isComposing){e.preventDefault();matches.querySelector('a')?.click()}
+});
+
+const views=all(".atlas button"),other=$("#otherView"),mainView=$("#overall figure");
+function switchView(target){
+ const original=document.getElementById(target);
+ views.forEach(b=>b.setAttribute("aria-pressed",b.dataset.view===target));
+ mainView.hidden=original!==mainView;other.hidden=original===mainView;
+ other.replaceChildren();
+ if(original!==mainView){
+  for(const child of original.children)other.append(child.cloneNode(true));
+  for(const b of other.querySelectorAll('[data-open]'))b.onclick=()=>show(Number(b.dataset.open)-1);
+  const a=document.createElement('a');a.href='#'+target;a.textContent='阅读这张图所在的章节 →';other.append(a);
+ }
+}
+views.forEach(b=>b.onclick=()=>switchView(b.dataset.view));
+function restoreAtlas(){
+ if(location.hash==='#overall'||location.hash==='#'+mainView.id){
+  switchView(mainView.id);document.querySelector(location.hash).scrollIntoView();
+ }
+}
+window.addEventListener("hashchange",restoreAtlas);
+all('a[href="#overall"],a[href="#'+mainView.id+'"]').forEach(a=>a.addEventListener("click",()=>switchView(mainView.id)));
+</script></body></html>

@@ -1,0 +1,80 @@
+{
+  "24000": {
+    "A": {
+      "elapsed_ns": 128883393,
+      "us_per_block": 257.766786,
+      "max_error_lsb": 0,
+      "over_1_lsb": 0
+    },
+    "B1": {
+      "elapsed_ns": 40785456,
+      "us_per_block": 81.570912,
+      "max_error_lsb": 0,
+      "over_1_lsb": 0
+    },
+    "B2": {
+      "elapsed_ns": 7329109,
+      "us_per_block": 14.658218,
+      "max_error_lsb": 1,
+      "over_1_lsb": 0
+    },
+    "C": {
+      "elapsed_ns": 7789527,
+      "us_per_block": 15.579054,
+      "max_error_lsb": 1,
+      "over_1_lsb": 0
+    }
+  },
+  "44100": {
+    "A": {
+      "elapsed_ns": 468416283,
+      "us_per_block": 936.832566,
+      "max_error_lsb": 0,
+      "over_1_lsb": 0
+    },
+    "B1": {
+      "elapsed_ns": 42877083,
+      "us_per_block": 85.754166,
+      "max_error_lsb": 0,
+      "over_1_lsb": 0
+    },
+    "B2": {
+      "elapsed_ns": 8259471,
+      "us_per_block": 16.518942,
+      "max_error_lsb": 1,
+      "over_1_lsb": 0
+    },
+    "C": {
+      "elapsed_ns": 10556272,
+      "us_per_block": 21.112544,
+      "max_error_lsb": 1,
+      "over_1_lsb": 0
+    }
+  },
+  "48000": {
+    "A": {
+      "elapsed_ns": 117999133,
+      "us_per_block": 235.998266,
+      "max_error_lsb": 0,
+      "over_1_lsb": 0
+    },
+    "B1": {
+      "elapsed_ns": 32847895,
+      "us_per_block": 65.69579,
+      "max_error_lsb": 0,
+      "over_1_lsb": 0
+    },
+    "B2": {
+      "elapsed_ns": 8537677,
+      "us_per_block": 17.075354,
+      "max_error_lsb": 1,
+      "over_1_lsb": 0
+    },
+    "C": {
+      "elapsed_ns": 11382926,
+      "us_per_block": 22.765852,
+      "max_error_lsb": 1,
+      "over_1_lsb": 0
+    }
+  }
+}

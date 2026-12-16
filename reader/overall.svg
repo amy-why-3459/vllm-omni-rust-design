@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="948" height="612" viewBox="0 0 948 612" role="img" aria-labelledby="title desc">
+<title id="title">vLLM-Omni 目标架构与 Python / Rust 分工</title>
+<desc id="desc">中间为默认的 Python 请求和结果路径，左侧为可选网关与协调进程，右侧为各 Python 进程按需加载的原生扩展。</desc>
+<defs>
+  <marker id="tip" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse"><path fill="#536d81" d="M0 0L7 3.5L0 7Z"/></marker>
+  <style>
+    text {text-anchor:middle;font-family:"Noto Sans CJK SC","Microsoft YaHei",sans-serif;fill:#173a55;font-weight:650;font-size:18px}
+    .cap{fill:#5d7585;letter-spacing:1.6px;font-size:15px}
+    .note{font-size:15px;font-weight:400}
+    .opt text{fill:#77450c}
+    .opt rect{stroke:#d79a49;fill:#fff3df}
+    .py rect{stroke:#7aa9d1;fill:#eaf4ff}
+    .hw rect{stroke:#6bb299;fill:#e1f5ee}
+    .hw text{fill:#165944}
+    .flow,.call{stroke:#536d81;stroke-width:1.8;stroke-linejoin:round;fill:none;marker-end:url(#tip)}
+    .flow{marker-start:url(#tip)}
+    .call{stroke-dasharray:6 4}
+    .tag{font-size:14px;font-weight:500;fill:#466581}
+  </style>
+</defs>
+<rect width="948" height="612" rx="16" fill="#fff"/>
+<rect x="2" y="2" width="260" height="606" rx="15" fill="#fdfaf5"/>
+<rect x="278" y="2" width="392" height="606" rx="15" fill="#f6f9fc"/>
+<rect x="686" y="2" width="260" height="606" rx="15" fill="#fdfaf5"/>
+<text class="cap" x="132" y="31">可选独立进程</text><text class="cap" x="474" y="31">请求与结果主路径</text><text class="cap" x="816" y="31">可选进程内扩展</text>
+<rect x="311" y="50" width="326" height="44" rx="10" fill="#254962"/><text x="474" y="79" style="fill:white;font-size:17px">客户端 · 语音 / 视频 / 离线生成</text>
+<g class="py">
+  <rect x="311" y="122" width="326" height="68" rx="10"/>
+  <text x="474" y="150">Python API · 默认入口</text><text class="note" x="474" y="173">协议适配 · 会话管理</text>
+  <rect x="311" y="219" width="326" height="68" rx="10"/>
+  <text x="474" y="247">Python 编排</text><text class="note" x="474" y="270">阶段路由 · 打断 · 动作生效</text>
+  <rect x="311" y="330" width="326" height="68" rx="10"/>
+  <text x="474" y="358">Python Stage</text><text class="note" x="474" y="381">请求调度 · 跨进程结果传递</text>
+  <rect x="311" y="441" width="326" height="68" rx="10"/>
+  <text x="474" y="469">Python Worker</text><text class="note" x="474" y="492">模型执行 · KV 状态 · 设备事件</text>
+</g>
+<g class="hw">
+  <rect x="311" y="538" width="326" height="55" rx="10"/>
+  <text x="474" y="561" style="font-size:16px">设备运行时与厂商库</text><text class="note" x="474" y="582">PyTorch · CUDA · 硬件加速</text>
+</g>
+<g class="opt">
+  <rect x="18" y="122" width="228" height="68" rx="10"/>
+  <text x="132" y="150">omni-gateway</text><text class="note" x="132" y="173">实时接入 · 重连 · 背压</text>
+  <rect x="18" y="330" width="228" height="68" rx="10"/>
+  <text x="132" y="358">omni-coordd</text><text class="note" x="132" y="381">成员注册 · 健康与通知</text>
+  <rect x="702" y="122" width="228" height="68" rx="10"/>
+  <text x="816" y="150">音频与媒体处理</text><text class="note" x="816" y="173">整帧转换 · 格式适配</text>
+  <rect x="702" y="330" width="228" height="68" rx="10"/>
+  <text x="816" y="358">线协议与共享内存</text><text class="note" x="816" y="381">元数据 · 租约 · 借用</text>
+  <rect x="702" y="441" width="228" height="68" rx="10"/>
+  <text x="816" y="469">共享内存与批量算法</text><text class="note" x="816" y="492">缓冲区管理 · 批量处理</text>
+</g>
+<path class="flow" d="M474 97V119"/><path class="flow" d="M474 193V216"/>
+<path class="flow" d="M474 290V327"/><path class="flow" d="M474 401V438"/><path class="flow" d="M474 512V535"/>
+<text class="tag" x="551" y="314">第二跳 · 消息与结果</text><text class="tag" x="551" y="425">第一跳 · 命令与数组</text>
+<path class="flow" d="M308 72H132V119"/><path class="flow" d="M132 193V236H308"/>
+<text class="tag" x="208" y="65">实时请求可选</text>
+<path class="call" d="M132 330V270H308"/>
+<text class="tag" x="211" y="292">成员变更</text>
+<path class="call" d="M637 156H699"/><path class="call" d="M637 364H699"/><path class="call" d="M637 475H699"/>
+<text class="tag" x="816" y="245">vllm-omni-native</text>
+<text class="tag" x="816" y="269">各进程按需加载，批量调用</text>
+<text class="tag" x="132" y="468">按接入容量或故障隔离需求</text>
+<text class="tag" x="132" y="492">分别评估独立部署</text>
+</svg>
