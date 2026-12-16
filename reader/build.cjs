@@ -95,7 +95,8 @@ function build(diagrams){
   md.renderer.rules.fence=(tokens,i,options,env,self)=>{
     if(tokens[i].info.trim()!=='mermaid') return baseFence(tokens,i,options,env,self);
     const {id,n,title,desc}=captions[index];
-    const svg=(id==='fig-12'?read('overall.svg'):diagrams[index]);
+    const customSvg = {'fig-12':'overall.svg','fig-31':'problems.svg'}[id];
+    const svg = customSvg ? read(customSvg) : diagrams[index];
     assert.equal(n,++index);
     const [, ,width,height]=svg.match(/viewBox="([-.\d]+ [-.\d]+) ([.\d]+) ([.\d]+)"/);
     const label=esc('图 '+n+'　'+title.replaceAll('\x60',''));
