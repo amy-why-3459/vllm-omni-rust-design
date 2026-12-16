@@ -1,65 +1,125 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="948" height="612" viewBox="0 0 948 612" role="img" aria-labelledby="title desc">
-<title id="title">vLLM-Omni 目标架构与 Python / Rust 分工</title>
-<desc id="desc">中间为默认的 Python 请求和结果路径，左侧为可选网关与协调进程，右侧为各 Python 进程按需加载的原生扩展。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="632" viewBox="0 0 960 632" role="img" aria-labelledby="title desc">
+<title id="title">vLLM-Omni 目标架构与 Python / Rust 双轨分工</title>
+<desc id="desc">中间为默认的 Python 单主请求与结果主路径，左侧为中长期对齐上游 vllm-rs 的轨道 A 单端口扩展，右侧为轨道 B 窄范围 PyO3 伴生扩展与跨两跳 SHM 数据区。</desc>
 <defs>
   <marker id="tip" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse"><path fill="#536d81" d="M0 0L7 3.5L0 7Z"/></marker>
+  <marker id="tip-shm" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse"><path fill="#187866" d="M0 0L7 3.5L0 7Z"/></marker>
   <style>
-    text {text-anchor:middle;font-family:"Noto Sans CJK SC","Microsoft YaHei",sans-serif;fill:#173a55;font-weight:650;font-size:18px}
-    .cap{fill:#5d7585;letter-spacing:1.6px;font-size:15px}
-    .note{font-size:15px;font-weight:400}
+    text {text-anchor:middle;font-family:"Noto Sans CJK SC","Microsoft YaHei",sans-serif;fill:#173a55;font-weight:650;font-size:17px}
+    .cap{fill:#5d7585;letter-spacing:1.2px;font-size:14px}
+    .subcap{fill:#7a8e9c;font-size:12px;font-weight:500}
+    .note{font-size:13.5px;font-weight:400}
     .opt text{fill:#77450c}
     .opt rect{stroke:#d79a49;fill:#fff3df}
     .py rect{stroke:#7aa9d1;fill:#eaf4ff}
     .hw rect{stroke:#6bb299;fill:#e1f5ee}
     .hw text{fill:#165944}
+    .shm rect{stroke:#2a907d;fill:#dff4ef}
+    .shm text{fill:#124d42}
     .flow,.call{stroke:#536d81;stroke-width:1.8;stroke-linejoin:round;fill:none;marker-end:url(#tip)}
     .flow{marker-start:url(#tip)}
     .call{stroke-dasharray:6 4}
-    .tag{font-size:14px;font-weight:500;fill:#466581}
+    .shmpath{stroke:#187866;stroke-width:2;stroke-dasharray:6 4;stroke-linejoin:round;fill:none;marker-end:url(#tip-shm)}
+    .tag{font-size:13px;font-weight:500;fill:#466581}
+    .tag-shm{font-size:12.5px;font-weight:600;fill:#166c5c}
   </style>
 </defs>
-<rect width="948" height="612" rx="16" fill="#fff"/>
-<rect x="2" y="2" width="260" height="606" rx="15" fill="#fdfaf5"/>
-<rect x="278" y="2" width="392" height="606" rx="15" fill="#f6f9fc"/>
-<rect x="686" y="2" width="260" height="606" rx="15" fill="#fdfaf5"/>
-<text class="cap" x="132" y="31">可选独立进程</text><text class="cap" x="474" y="31">请求与结果主路径</text><text class="cap" x="816" y="31">可选进程内扩展</text>
-<rect x="311" y="50" width="326" height="44" rx="10" fill="#254962"/><text x="474" y="79" style="fill:white;font-size:17px">客户端 · 语音 / 视频 / 离线生成</text>
+<rect width="960" height="632" rx="16" fill="#fff"/>
+<rect x="4" y="4" width="264" height="624" rx="15" fill="#fdfaf5"/>
+<rect x="284" y="4" width="392" height="624" rx="15" fill="#f6f9fc"/>
+<rect x="692" y="4" width="264" height="624" rx="15" fill="#fdfaf5"/>
+
+<text class="cap" x="136" y="27">轨道 A · 上游单端口扩展</text>
+<text class="subcap" x="136" y="44">rust-frontend/ · panic = abort</text>
+<text class="cap" x="480" y="27">默认请求与结果主路径（Python）</text>
+<text class="subcap" x="480" y="44">先收口 P0 纯 Python / GPU 优化</text>
+<text class="cap" x="824" y="27">轨道 B · 窄范围 PyO3 与 SHM</text>
+<text class="subcap" x="824" y="44">rust-native/ · panic = unwind</text>
+
+<rect x="317" y="58" width="326" height="42" rx="10" fill="#254962"/>
+<text x="480" y="85" style="fill:white;font-size:16px">客户端 · 语音 / 实时视频 / 离线 / 文本</text>
+
 <g class="py">
-  <rect x="311" y="122" width="326" height="68" rx="10"/>
-  <text x="474" y="150">Python API · 默认入口</text><text class="note" x="474" y="173">协议适配 · 会话管理</text>
-  <rect x="311" y="219" width="326" height="68" rx="10"/>
-  <text x="474" y="247">Python 编排</text><text class="note" x="474" y="270">阶段路由 · 打断 · 动作生效</text>
-  <rect x="311" y="330" width="326" height="68" rx="10"/>
-  <text x="474" y="358">Python Stage</text><text class="note" x="474" y="381">请求调度 · 跨进程结果传递</text>
-  <rect x="311" y="441" width="326" height="68" rx="10"/>
-  <text x="474" y="469">Python Worker</text><text class="note" x="474" y="492">模型执行 · KV 状态 · 设备事件</text>
+  <rect x="317" y="128" width="326" height="68" rx="10"/>
+  <text x="480" y="155">Python 单主入口</text>
+  <text class="note" x="480" y="178">协议 · journal · 原子 event_guard</text>
+
+  <rect x="317" y="228" width="326" height="68" rx="10"/>
+  <text x="480" y="255">Python 多阶段编排</text>
+  <text class="note" x="480" y="278">Multi-Stage DAG · 路由 · 轻量 spawn 协调</text>
+
+  <rect x="317" y="336" width="326" height="68" rx="10"/>
+  <text x="480" y="363">Python Stage</text>
+  <text class="note" x="480" y="386">请求调度 · 透传 SHM 句柄（不解包）</text>
+
+  <rect x="317" y="444" width="326" height="68" rx="10"/>
+  <text x="480" y="471">Python Worker</text>
+  <text class="note" x="480" y="494">模型 · GPU 连续化 · KV · 设备事件</text>
 </g>
+
 <g class="hw">
-  <rect x="311" y="538" width="326" height="55" rx="10"/>
-  <text x="474" y="561" style="font-size:16px">设备运行时与厂商库</text><text class="note" x="474" y="582">PyTorch · CUDA · 硬件加速</text>
+  <rect x="317" y="544" width="326" height="58" rx="10"/>
+  <text x="480" y="568" style="font-size:16px">设备运行时与厂商库</text>
+  <text class="note" x="480" y="590">PyTorch · CUDA · OpenSSL · 硬件编解码</text>
 </g>
+
 <g class="opt">
-  <rect x="18" y="122" width="228" height="68" rx="10"/>
-  <text x="132" y="150">omni-gateway</text><text class="note" x="132" y="173">实时接入 · 重连 · 背压</text>
-  <rect x="18" y="330" width="228" height="68" rx="10"/>
-  <text x="132" y="358">omni-coordd</text><text class="note" x="132" y="381">成员注册 · 健康与通知</text>
-  <rect x="702" y="122" width="228" height="68" rx="10"/>
-  <text x="816" y="150">音频与媒体处理</text><text class="note" x="816" y="173">整帧转换 · 格式适配</text>
-  <rect x="702" y="330" width="228" height="68" rx="10"/>
-  <text x="816" y="358">线协议与共享内存</text><text class="note" x="816" y="381">元数据 · 租约 · 借用</text>
-  <rect x="702" y="441" width="228" height="68" rx="10"/>
-  <text x="816" y="469">共享内存与批量算法</text><text class="note" x="816" y="492">缓冲区管理 · 批量处理</text>
+  <rect x="20" y="128" width="232" height="82" rx="10"/>
+  <text x="136" y="153">vllm-omni-rs（P2 候选）</text>
+  <text class="note" x="136" y="175">vllm-cmd + router_extension</text>
+  <text class="note" x="136" y="196">复用 vllm-server · /v1/realtime</text>
+
+  <rect x="20" y="336" width="232" height="68" rx="10"/>
+  <text x="136" y="363">上游标准 EngineCore</text>
+  <text class="note" x="136" y="386">标准文本路由直连复用</text>
+
+  <rect x="708" y="128" width="232" height="82" rx="10"/>
+  <text x="824" y="153">vllm-omni-native（P1）</text>
+  <text class="note" x="824" y="175">融合音频 SIMD · 离线浮点帧</text>
+  <text class="note" x="824" y="196">纯核 + 薄 PyO3 · 零 PyObject</text>
+
+  <rect x="708" y="444" width="232" height="68" rx="10"/>
+  <text x="824" y="471">独立 WorldKV（P2 候选）</text>
+  <text class="note" x="824" y="494">与 PrefixCache 解耦 · 单主核</text>
 </g>
-<path class="flow" d="M474 97V119"/><path class="flow" d="M474 193V216"/>
-<path class="flow" d="M474 290V327"/><path class="flow" d="M474 401V438"/><path class="flow" d="M474 512V535"/>
-<text class="tag" x="551" y="314">第二跳 · 消息与结果</text><text class="tag" x="551" y="425">第一跳 · 命令与数组</text>
-<path class="flow" d="M308 72H132V119"/><path class="flow" d="M132 193V236H308"/>
-<text class="tag" x="208" y="65">实时请求可选</text>
-<path class="call" d="M132 330V270H308"/>
-<text class="tag" x="211" y="292">成员变更</text>
-<path class="call" d="M637 156H699"/><path class="call" d="M637 364H699"/><path class="call" d="M637 475H699"/>
-<text class="tag" x="816" y="245">vllm-omni-native</text>
-<text class="tag" x="816" y="269">各进程按需加载，批量调用</text>
-<text class="tag" x="132" y="468">按接入容量或故障隔离需求</text>
-<text class="tag" x="132" y="492">分别评估独立部署</text>
+
+<g class="shm">
+  <rect x="708" y="284" width="232" height="86" rx="10"/>
+  <text x="824" y="310">跨两跳 SHM 环形区（P0）</text>
+  <text class="note" x="824" y="332">对齐 vllm-shm-object-storage</text>
+  <text class="note" x="824" y="353">单写多读 · 显式 release · 回退</text>
+</g>
+
+<!-- Main vertical Python flows -->
+<path class="flow" d="M480 103V125"/>
+<path class="flow" d="M480 199V225"/>
+<path class="flow" d="M480 299V333"/>
+<path class="flow" d="M480 407V441"/>
+<path class="flow" d="M480 515V541"/>
+<text class="tag" x="556" y="320">控制帧 + 透传句柄</text>
+<text class="tag" x="548" y="428">命令 + 签名句柄</text>
+
+<!-- Track A left connections (zero crossings) -->
+<path class="flow" d="M314 79H136V125"/>
+<text class="tag" x="215" y="71">启动期二选一 · 单端口</text>
+<path class="flow" d="M136 213V262H314"/>
+<text class="tag" x="220" y="254">Omni 多阶段路由</text>
+<path class="call" d="M136 262V333"/>
+<text class="tag" x="190" y="302">标准文本直连</text>
+
+<!-- Track B & SHM right connections (zero crossings) -->
+<path class="call" d="M643 152H705"/>
+<path class="shmpath" d="M643 466H666V344H705"/>
+<path class="shmpath" d="M708 308H666V176H646"/>
+<text class="tag-shm" x="824" y="256">Worker 直达编码端 · 禁止三跳</text>
+<path class="call" d="M643 490H705"/>
+
+<!-- Left & Right bottom governance notes -->
+<text class="tag" x="136" y="458">启动期 --dry-run 一次裁决</text>
+<text class="tag" x="136" y="482">严禁另起独立代理 omni-gateway</text>
+<text class="tag" x="136" y="506">砍掉 omni-coordd（轻量 spawn）</text>
+<text class="tag" x="136" y="530">强制模式 fail-closed</text>
+
+<text class="tag" x="824" y="556">权重 SHA-256 / RDMA 池</text>
+<text class="tag" x="824" y="580">及 N-gram 均保留纯 Python</text>
 </svg>

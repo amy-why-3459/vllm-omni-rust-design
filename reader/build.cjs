@@ -11,7 +11,7 @@ const template = read('template.html');
 const number = n => String(n).padStart(2, '0');
 const esc = md.utils.escapeHtml;
 const alias = {background:'summary',workloads:'workloads-1',upstream:'architecture-4',risks:'release-3'};
-const views = [['fig-12','Omni 全景'],['fig-30','上游 vLLM'],['fig-5','视频两跳'],['fig-15','共享内存'],['fig-21','实时网关']];
+const views = [['fig-12','Omni 全景'],['fig-30','上游 vLLM'],['fig-5','视频两跳'],['fig-15','共享内存'],['fig-21','全双工路径']];
 const quick = '<div class="quickstart"><a href="#overall">查看架构全景 →</a><a href="#motivation">重构动机</a><a href="#why-rust">为什么选 Rust</a><a href="#measurements">CPU 实测</a><a href="#transport">数据传输</a></div>';
 const atlas = '<section id="overall" aria-label="架构全景"><div class="atlas" role="group" aria-label="架构图切换"><strong>架构全景</strong>' +
   views.map(([id,label],i)=>'<button type="button" data-view="'+id+'" aria-pressed="'+(i===0)+'">'+label+'</button>').join('')+'</div>';
@@ -78,8 +78,8 @@ function build(diagrams){
       const sign=h.length===2 ? (parts[1]==='附录'?'附':number(parts[1])) : (h.length===4?'·':parts[1]);
       const short={architecture:'总体目标架构',decision:'模块评估矩阵与优先级',modules:'核心模块详细设计',
         release:'构建、打包与多平台 CI/CD',upstream:'与上游 Rust Frontend 协同',measurements:'实测 · 音频重采样',
-        'shm-results':'实测 · 视频数组传输',paths:'三类场景与性能证据','architecture-1':'Omni 架构全景',transport:'共享内存与序列化',
-        'services-4':'协调进程与路由','services-5':'调度、缓存与权重'}[id]||parts[2];
+        'shm-results':'实测 · 视频数组传输',paths:'三类场景与性能证据','architecture-1':'Omni 双轨全景',transport:'跨跳 SHM 与防漂移',
+        'services-4':'轻量协调器与路由','services-5':'缓存、内存池与权重'}[id]||parts[2];
       chapterLinks.push('<a'+(h.length>2?' class="sub"':'')+' href="#'+id+'"><span>'+sign+'</span><em>'+md.renderInline(short)+'</em></a>');
     }
     const extra=alias[id]?'<div class="alias" id="'+alias[id]+'"></div>\n\n':'';
