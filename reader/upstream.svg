@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="620" viewBox="0 0 1280 620" role="img" aria-labelledby="title desc">
 <title id="title">上游 vLLM 双轨 Rust 架构：除 Worker / Model Runner 外趋向全 Rust（2026-12-16）</title>
-<desc id="desc">与图 20 完全同构的上游 vLLM 双轨架构：左列为轨道 A 已合入的 Rust 前端子进程（含进行中的单端口与实时扩展 PR/RFC），右列上方为轨道 B 进行中的 Rust EngineCore / Scheduler (#66862) 与 vllm-kv-cache (#72882) 内核及过渡期 Python SHM PR，右列下方为永久保留 Python 的 Worker 与 Model Runner 及原生设备库。</desc>
+<desc id="desc">与图 19 完全同构的上游 vLLM 双轨架构：左列为轨道 A 已合入的 Rust 前端子进程（含进行中的单端口与实时扩展 PR/RFC），右列上方为轨道 B 进行中的 Rust EngineCore / Scheduler (#66862) 与 vllm-kv-cache (#72882) 内核及过渡期 Python SHM PR，右列下方为永久保留 Python 的 Worker 与 Model Runner 及原生设备库。</desc>
 <defs>
   <marker id="arr-gray" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
     <path fill="#536b80" d="M0 0L7 3.5L0 7Z"/>

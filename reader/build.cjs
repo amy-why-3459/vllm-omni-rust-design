@@ -79,9 +79,9 @@ function build(diagrams){
     if(h.length===2 || ['motivation','python-pain','why-rust','benefits','scale','paths','measurements','shm-results','offline-results','principles','upstream-model','architecture-1','transport','services','services-4','services-5'].includes(id)){
       const sign=h.length===2 ? (parts[1]==='附录'?'附':number(parts[1])) : (h.length===4?'·':parts[1]);
       const short={architecture:'总体目标架构',decision:'模块评估矩阵与优先级',modules:'核心模块详细设计',
-        release:'构建、打包与多平台 CI/CD',upstream:'与上游 Rust Frontend 协同','python-pain':'Python 运行时痛点',measurements:'实测 · 音频与 GIL 瓶颈',
-        'shm-results':'实测 · 视频真卡两跳','offline-results':'实测 · 离线 Diffusion',paths:'三类场景与性能证据','architecture-1':'Omni 双轨全景',transport:'跨跳 SHM 与防漂移',
-        'services-4':'轻量协调器与路由','services-5':'缓存、内存池与权重'}[id]||parts[2];
+        release:'构建、打包与多平台 CI/CD',upstream:'与上游双轨 Rust 协同','python-pain':'Python 运行时痛点',measurements:'实测 · 音频与 GIL 瓶颈',
+        'shm-results':'实测 · 视频真卡两跳','offline-results':'实测 · 离线 Diffusion',paths:'三类场景与性能证据','architecture-1':'Omni 终极目标全景',transport:'跨跳 SHM 与防漂移',
+        'services-4':'多阶段编排与协调','services-5':'统一调度、KV 与连接面'}[id]||parts[2];
       chapterLinks.push('<a'+(h.length>2?' class="sub"':'')+' href="#'+id+'"><span>'+sign+'</span><em>'+md.renderInline(short)+'</em></a>');
     }
     const extra=alias[id]?'<div class="alias" id="'+alias[id]+'"></div>\n\n':'';
