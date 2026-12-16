@@ -764,32 +764,37 @@ vLLM-Omni 与上游最核心的架构差异不是“需要一套不同的 HTTP �
 
 <a id="fig-12"></a>
 
-**图 20　vLLM-Omni 目标架构与 Python / Rust 双轨分工**（实线为请求与控制流，绿色点虚线为跨跳 SHM 数据直达，橙色为物理隔离的两条 Rust 演进轨，蓝色保留 Python）
+**图 20　vLLM-Omni 双轨混合模块架构**（与图 19 同构的三色标注：绿色实线 = 复用上游已合入的 Rust 底座，橙色虚线 = 计划 / 按需引入的 Omni 双轨 Rust，蓝色 = 保持为 Python / GPU 及实测止损项；详细分工见图下方说明）
 
 ```mermaid
 flowchart TB
-    U["客户端 · 语音 / 实时视频 / 离线生成 / 标准文本"]
-    U <-->|默认入口 · 单端口| P["Python API + 单主会话 · 协议 / journal / 原子打断"]
-    U <-->|轨道 A · 启动期二选一 · 单端口| G["vllm-omni-rs · 上游 vllm-cmd + Server::router_extension (#74449)"]
-    G <-->|标准文本直连| V["上游 EngineCore"]
-    P <--> O["Python 多阶段编排 · Multi-Stage DAG / 路由 / 控制生效"]
+    U["客户端与启动裁决 · 单端口 auto / fail-closed (保持 Python)"]
+    U <-->|默认入口| P["Python 单主 API · 协议 / journal / 原子 event_guard"]
+    U -.->|启动期二选一 · 轨道 A| G["vllm-omni-rs · 上游 #74449 单端口扩展 (计划 Rust, abort)"]
+    G <-->|标准文本直连| V["上游 vllm-cmd / vllm-server (复用已合入 Rust)"]
+    P <--> O["Python 多阶段编排 · Multi-Stage DAG + 轻量 spawn 协调器"]
     G <-->|Omni 多阶段路由| O
-    O <-->|ZMQ 控制帧 + SHM 句柄| S["Python Stage · 调度 + 透传句柄（不解包像素）"]
-    S <-->|命令 + 句柄| W["Python Worker · 模型 / GPU 连续化 / KV / 设备事件"]
-    W <--> D["设备运行时 · PyTorch / CUDA / 硬件编解码"]
-    W -.->|单写多读 SHM 数据区 · 显式释放| P
-    W -.->|跨跳直达编码端 · 禁止三跳| G
-    P -.->|轨道 B · unwind| A["vllm-omni-native · 仅过关的窄热点（融合音频 / 浮点帧）"]
-    W -.->|轨道 B · 可选| H["可选 WorldKV 检索核心（独立评估）"]
-    classDef py fill:#e3efff,stroke:#3977a9,color:#173958
-    classDef rs fill:#fff0d5,stroke:#b6721e,color:#5a390b
-    classDef hw fill:#d8f3e7,stroke:#238467,color:#123e30
-    class P,O,S,W,V py
-    class G,A,H rs
+    O <-->|ZMQ 控制帧 + 透传句柄| S["Python Stage · 调度 + 透传句柄（不解包像素）"]
+    S <-->|命令 + 签名句柄| W["Python Worker · 模型 / GPU .contiguous() / Pinned DMA / 线程池 SHA-256"]
+    W <--> D["设备运行时 · PyTorch / CUDA / OpenSSL / PyAV·NVENC"]
+    W -.->|对齐 vllm-shm-object-storage · 跨两跳直达 0.61ms| M["跨跳 SHM 环形区 (复用上游设计 · 显式 release)"]
+    M -.-> P
+    P -.->|轨道 B · unwind| A["omni-audio-core + -py (P1 已过门槛 · 6.3–13.8×)"]
+    W -.->|轨道 B · unwind| H["omni-worldkv-core + -py (P2 独立候选)"]
+    classDef py fill:#e8f3fe,stroke:#3b82c4,color:#15436e
+    classDef rs fill:#e3f6ef,stroke:#168773,color:#0d4b40
+    classDef wip fill:#fff4e0,stroke:#d97706,stroke-dasharray:5 3,color:#854607
+    classDef hw fill:#eef2f6,stroke:#7c93a8,color:#1e3a5f
+    class U,P,O,S,W py
+    class V,M rs
+    class G,A,H wip
     class D hw
 ```
 
-**按业务读图**　[实时视频](#paths-1)的 14 MiB 像素块由 Worker 在 GPU 侧连续化后落入共享区，经 Stage **只透传句柄**直达最终编码端，消费完毕后显式回调释放，杜绝第二跳 `tobytes()` 拷贝与三跳中转。[全双工语音](#services-3)在默认路径下由同进程单主管理 `journal` 与打断；只有未来在轨道 A 整体迁移实时会话状态机时才由单端口扩展统一接管，绝不跨进程双主分裂。[离线生成](#paths-3)继续复用异步输出重叠与 Python 线程池并行 SHA-256。
+**图 20 三类模块与业务路径说明**：
+- **保持为 Python / GPU（蓝框，含 P0 与实测止损）**：[实时视频](#shm-results)的 13.71 MiB 像素块由 Worker 在 GPU 侧 `.contiguous()` 并锁页直写后，经 Stage **只透传 64B 句柄**直达编码端（`35.63 → 0.61 ms`，58×），彻底消灭第二跳 `tobytes()` 与三跳中转；[离线生成](#offline-results)大载荷走按需 SHM + 8 线程 `torch.copy_`（400 MiB `17.7×`）、浮点帧优先 GPU 前移量化（Rust 仅快 `1.50×` 已止损）、权重校验改 Python 线程池 `hashlib.sha256`（`8.43 GB/s` 彻底砍掉 `omni-weight-store`），协调器改轻量 `spawn`（砍掉 `omni-coordd`）。
+- **复用上游已合入 Rust 底座（绿框）**：标准文本与前端基础服务对接 `vllm-cmd` / `vllm-server`（含 `#43774`）；跨进程共享内存语义直接对齐 `vllm-shm-object-storage`（单写多读环形区、4B `reader_count`、HMAC 句柄、满池回退）与 `vllm-mm-cache`。
+- **计划 / 按需引入的 Omni Rust（橙色虚线 · 双 Workspace 物理隔离）**：轨道 B（`rust-native/`，`panic = "unwind"`）优先按需立项**已通过实测门槛的 `omni-audio-core + -py`**（整链 6.3–13.8×，将全双工单核上限由 145 路翻倍至 ~300 路），长时 `WorldKV` 保留为 P2 独立候选；轨道 A（`rust-frontend/`，`panic = "abort"`）仅在单入口需突破 >300 路/核且上游 `#74449`/`#53452` 定稿后，以单端口编译扩展整体接管会话状态机，绝不跨进程拆出独立 `omni-gateway` 代理。
 
 | 保留位置 | 负责内容 | 边界依据 |
 |---|---|---|

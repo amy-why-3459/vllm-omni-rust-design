@@ -1,125 +1,166 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="632" viewBox="0 0 960 632" role="img" aria-labelledby="title desc">
-<title id="title">vLLM-Omni 目标架构与 Python / Rust 双轨分工</title>
-<desc id="desc">中间为默认的 Python 单主请求与结果主路径，左侧为中长期对齐上游 vllm-rs 的轨道 A 单端口扩展，右侧为轨道 B 窄范围 PyO3 伴生扩展与跨两跳 SHM 数据区。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="620" viewBox="0 0 1280 620" role="img" aria-labelledby="title desc">
+<title id="title">vLLM-Omni 双轨混合模块架构（复用上游 Rust / 计划引入 Rust / 保持为 Python）</title>
+<desc id="desc">与上游 vLLM 模块图同构的三色分层架构：蓝色框为保持在 Python 与 GPU 的默认多阶段主路径与实测止损项，绿色实线框为复用上游已合入的 Rust 底座，橙色虚线框为物理隔离的 Omni 轨道 A 与轨道 B 计划/按需 Rust 模块。</desc>
 <defs>
-  <marker id="tip" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse"><path fill="#536d81" d="M0 0L7 3.5L0 7Z"/></marker>
-  <marker id="tip-shm" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse"><path fill="#187866" d="M0 0L7 3.5L0 7Z"/></marker>
+  <marker id="arr-gray" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+    <path fill="#536b80" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <marker id="arr-gray-bi" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse">
+    <path fill="#536b80" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <marker id="arr-rs" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse">
+    <path fill="#147a67" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <marker id="arr-wip" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+    <path fill="#c26a0a" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
   <style>
-    text {text-anchor:middle;font-family:"Noto Sans CJK SC","Microsoft YaHei",sans-serif;fill:#173a55;font-weight:650;font-size:17px}
-    .cap{fill:#5d7585;letter-spacing:1.2px;font-size:14px}
-    .subcap{fill:#7a8e9c;font-size:12px;font-weight:500}
-    .note{font-size:13.5px;font-weight:400}
-    .opt text{fill:#77450c}
-    .opt rect{stroke:#d79a49;fill:#fff3df}
-    .py rect{stroke:#7aa9d1;fill:#eaf4ff}
-    .hw rect{stroke:#6bb299;fill:#e1f5ee}
-    .hw text{fill:#165944}
-    .shm rect{stroke:#2a907d;fill:#dff4ef}
-    .shm text{fill:#124d42}
-    .flow,.call{stroke:#536d81;stroke-width:1.8;stroke-linejoin:round;fill:none;marker-end:url(#tip)}
-    .flow{marker-start:url(#tip)}
-    .call{stroke-dasharray:6 4}
-    .shmpath{stroke:#187866;stroke-width:2;stroke-dasharray:6 4;stroke-linejoin:round;fill:none;marker-end:url(#tip-shm)}
-    .tag{font-size:13px;font-weight:500;fill:#466581}
-    .tag-shm{font-size:12.5px;font-weight:600;fill:#166c5c}
+    text { font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; }
+    .title { font-size: 21px; font-weight: 700; fill: #10263b; text-anchor: middle; }
+    .sub { font-size: 12.5px; fill: #5c7286; text-anchor: middle; }
+    .grp-hd { font-size: 14px; font-weight: 700; }
+    .grp-sub { font-size: 11.5px; fill: #5e7487; }
+    .m-rs-hd { font-size: 13.5px; font-weight: 700; fill: #0d4b40; text-anchor: middle; }
+    .m-rs-sub { font-size: 11px; fill: #25685b; text-anchor: middle; }
+    .m-wip-hd { font-size: 13px; font-weight: 700; fill: #854607; text-anchor: middle; }
+    .m-wip-sub { font-size: 11px; fill: #9c5b14; text-anchor: middle; }
+    .m-py-hd { font-size: 13.5px; font-weight: 700; fill: #15436e; text-anchor: middle; }
+    .m-py-sub { font-size: 11px; fill: #35638d; text-anchor: middle; }
+    .m-hw-hd { font-size: 13.5px; font-weight: 700; fill: #1e3a5f; text-anchor: middle; }
+    .m-hw-sub { font-size: 11px; fill: #4a6277; text-anchor: middle; }
+    .bus-tx { font-size: 11.5px; font-weight: 700; text-anchor: middle; }
+    .leg-tx { font-size: 12.5px; font-weight: 600; fill: #243b50; }
   </style>
 </defs>
-<rect width="960" height="632" rx="16" fill="#fff"/>
-<rect x="4" y="4" width="264" height="624" rx="15" fill="#fdfaf5"/>
-<rect x="284" y="4" width="392" height="624" rx="15" fill="#f6f9fc"/>
-<rect x="692" y="4" width="264" height="624" rx="15" fill="#fdfaf5"/>
 
-<text class="cap" x="136" y="27">轨道 A · 上游单端口扩展</text>
-<text class="subcap" x="136" y="44">rust-frontend/ · panic = abort</text>
-<text class="cap" x="480" y="27">默认请求与结果主路径（Python）</text>
-<text class="subcap" x="480" y="44">先收口 P0 纯 Python / GPU 优化</text>
-<text class="cap" x="824" y="27">轨道 B · 窄范围 PyO3 与 SHM</text>
-<text class="subcap" x="824" y="44">rust-native/ · panic = unwind</text>
+<rect width="1280" height="620" rx="14" fill="#ffffff"/>
 
-<rect x="317" y="58" width="326" height="42" rx="10" fill="#254962"/>
-<text x="480" y="85" style="fill:white;font-size:16px">客户端 · 语音 / 实时视频 / 离线 / 文本</text>
+<!-- Title -->
+<text class="title" x="640" y="34">vLLM-Omni 双轨混合模块架构（2026-12-16）</text>
+<text class="sub" x="640" y="54">按实现形态三色标注：复用上游已合入 Rust · Omni 计划 / 按需引入 Rust · 保持为 Python / GPU</text>
 
-<g class="py">
-  <rect x="317" y="128" width="326" height="68" rx="10"/>
-  <text x="480" y="155">Python 单主入口</text>
-  <text class="note" x="480" y="178">协议 · journal · 原子 event_guard</text>
+<!-- ==================== TOP ROW: CLIENT/SELECTOR (PY) & TRACK A (PLANNED RUST) ==================== -->
+<!-- Top Left: Client + Python Startup Selector -->
+<rect x="28" y="72" width="560" height="58" rx="10" fill="#e8f3fe" stroke="#3b82c4" stroke-width="1.6"/>
+<text class="m-py-hd" x="308" y="97">客户端接入与启动期一次性裁决（单端口）</text>
+<text class="m-py-sub" x="308" y="117">语音 / 实时视频 / 离线生成 / 文本 · auto 插件回退 · 强制模式 fail-closed</text>
 
-  <rect x="317" y="228" width="326" height="68" rx="10"/>
-  <text x="480" y="255">Python 多阶段编排</text>
-  <text class="note" x="480" y="278">Multi-Stage DAG · 路由 · 轻量 spawn 协调</text>
+<!-- Top Right: Track A Single-Port Extension (Planned Rust, P2) -->
+<rect x="692" y="72" width="560" height="58" rx="10" fill="#fff4e0" stroke="#d97706" stroke-width="1.7" stroke-dasharray="6,3"/>
+<text class="m-wip-hd" x="972" y="97">轨道 A · vllm-omni-rs 单端口前端扩展（P2 · panic = "abort"）</text>
+<text class="m-wip-sub" x="972" y="117">rust-frontend/ · 编译组合上游 #74449 + omni-wire-schema · &gt;300 路/核触发</text>
 
-  <rect x="317" y="336" width="326" height="68" rx="10"/>
-  <text x="480" y="363">Python Stage</text>
-  <text class="note" x="480" y="386">请求调度 · 透传 SHM 句柄（不解包）</text>
+<!-- Top Arrows -->
+<path d="M308 130 V156" stroke="#536b80" stroke-width="1.8" fill="none" marker-end="url(#arr-gray)"/>
+<path d="M588 101 H688" stroke="#c26a0a" stroke-width="1.8" stroke-dasharray="5,3" fill="none" marker-end="url(#arr-wip)"/>
+<text class="m-wip-sub" x="640" y="93">启动期二选一</text>
+<path d="M972 130 V156" stroke="#c26a0a" stroke-width="1.8" stroke-dasharray="5,3" fill="none" marker-end="url(#arr-wip)"/>
 
-  <rect x="317" y="444" width="326" height="68" rx="10"/>
-  <text x="480" y="471">Python Worker</text>
-  <text class="note" x="480" y="494">模型 · GPU 连续化 · KV · 设备事件</text>
-</g>
+<!-- ==================== LEFT DOMAIN: OMNI PYTHON / GPU MAIN PATH ==================== -->
+<rect x="28" y="160" width="560" height="388" rx="12" fill="#f6faff" stroke="#9cc0e2" stroke-width="1.5"/>
+<text class="grp-hd" x="46" y="185" fill="#15436e">默认请求与多阶段主路径（保持为 Python / GPU）</text>
+<text class="grp-sub" x="434" y="185">P0 优先全部收口</text>
 
-<g class="hw">
-  <rect x="317" y="544" width="326" height="58" rx="10"/>
-  <text x="480" y="568" style="font-size:16px">设备运行时与厂商库</text>
-  <text class="note" x="480" y="590">PyTorch · CUDA · OpenSSL · 硬件编解码</text>
-</g>
+<!-- L1: Single-Owner Python API + Track B Audio Hook -->
+<rect x="46" y="200" width="330" height="54" rx="8" fill="#e8f3fe" stroke="#3b82c4" stroke-width="1.5"/>
+<text class="m-py-hd" x="211" y="223">Python 单主 API 入口</text>
+<text class="m-py-sub" x="211" y="242">协议 · journal 去重 JSON · 原子 event_guard</text>
 
-<g class="opt">
-  <rect x="20" y="128" width="232" height="82" rx="10"/>
-  <text x="136" y="153">vllm-omni-rs（P2 候选）</text>
-  <text class="note" x="136" y="175">vllm-cmd + router_extension</text>
-  <text class="note" x="136" y="196">复用 vllm-server · /v1/realtime</text>
+<rect x="388" y="200" width="182" height="54" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.4" stroke-dasharray="5,3"/>
+<text class="m-wip-hd" x="479" y="222">轨道 B · 融合音频</text>
+<text class="m-wip-sub" x="479" y="241">P1 · 已过实测门槛</text>
 
-  <rect x="20" y="336" width="232" height="68" rx="10"/>
-  <text x="136" y="363">上游标准 EngineCore</text>
-  <text class="note" x="136" y="386">标准文本路由直连复用</text>
+<path d="M211 254 V268" stroke="#536b80" stroke-width="1.6" fill="none" marker-end="url(#arr-gray)"/>
 
-  <rect x="708" y="128" width="232" height="82" rx="10"/>
-  <text x="824" y="153">vllm-omni-native（P1）</text>
-  <text class="note" x="824" y="175">融合音频 SIMD（已通过实测）</text>
-  <text class="note" x="824" y="196">纯核 + 薄 PyO3 · 零 PyObject</text>
+<!-- L2: Multi-Stage DAG Orchestrator + Lightweight Control Plane -->
+<rect x="46" y="272" width="330" height="52" rx="8" fill="#e8f3fe" stroke="#3b82c4" stroke-width="1.5"/>
+<text class="m-py-hd" x="211" y="294">Python 多阶段编排（Multi-Stage DAG）</text>
+<text class="m-py-sub" x="211" y="313">Thinker→Talker→Code2Wav / DiT→VAE</text>
 
-  <rect x="708" y="444" width="232" height="68" rx="10"/>
-  <text x="824" y="471">独立 WorldKV（P2 候选）</text>
-  <text class="note" x="824" y="494">与 PrefixCache 解耦 · 单主核</text>
-</g>
+<rect x="388" y="272" width="182" height="52" rx="8" fill="#eef6ff" stroke="#3b82c4" stroke-width="1.3" stroke-dasharray="5,3"/>
+<text class="m-py-hd" x="479" y="294" style="font-size:12.5px">轻量控制面（P0）</text>
+<text class="m-py-sub" x="479" y="313">spawn 协调 · bisect 池</text>
 
-<g class="shm">
-  <rect x="708" y="284" width="232" height="86" rx="10"/>
-  <text x="824" y="310">跨两跳 SHM 环形区（P0）</text>
-  <text class="note" x="824" y="332">对齐 vllm-shm-object-storage</text>
-  <text class="note" x="824" y="353">单写多读 · 显式 release · 回退</text>
-</g>
+<path d="M211 324 V338" stroke="#536b80" stroke-width="1.6" fill="none" marker-end="url(#arr-gray)"/>
 
-<!-- Main vertical Python flows -->
-<path class="flow" d="M480 103V125"/>
-<path class="flow" d="M480 199V225"/>
-<path class="flow" d="M480 299V333"/>
-<path class="flow" d="M480 407V441"/>
-<path class="flow" d="M480 515V541"/>
-<text class="tag" x="556" y="320">控制帧 + 透传句柄</text>
-<text class="tag" x="548" y="428">命令 + 签名句柄</text>
+<!-- L3: Stage (Zero-Unpack Pass-Through) + Offline Large Payload -->
+<rect x="46" y="342" width="330" height="52" rx="8" fill="#e8f3fe" stroke="#3b82c4" stroke-width="1.5"/>
+<text class="m-py-hd" x="211" y="364">Python Stage（调度 · 句柄透传）</text>
+<text class="m-py-sub" x="211" y="383">转发 64B SHM 句柄 · 消除 tobytes()</text>
 
-<!-- Track A left connections (zero crossings) -->
-<path class="flow" d="M314 79H136V125"/>
-<text class="tag" x="215" y="71">启动期二选一 · 单端口</text>
-<path class="flow" d="M136 213V262H314"/>
-<text class="tag" x="220" y="254">Omni 多阶段路由</text>
-<path class="call" d="M136 262V333"/>
-<text class="tag" x="190" y="302">标准文本直连</text>
+<rect x="388" y="342" width="182" height="52" rx="8" fill="#eef6ff" stroke="#3b82c4" stroke-width="1.3" stroke-dasharray="5,3"/>
+<text class="m-py-hd" x="479" y="364" style="font-size:12.5px">离线大载荷（P0）</text>
+<text class="m-py-sub" x="479" y="383">按需 SHM + 8T copy_</text>
 
-<!-- Track B & SHM right connections (zero crossings) -->
-<path class="call" d="M643 152H705"/>
-<path class="shmpath" d="M643 466H666V344H705"/>
-<path class="shmpath" d="M708 308H666V176H646"/>
-<text class="tag-shm" x="824" y="256">Worker 直达编码端 · 禁止三跳</text>
-<path class="call" d="M643 490H705"/>
+<path d="M211 394 V408" stroke="#536b80" stroke-width="1.6" fill="none" marker-end="url(#arr-gray)"/>
 
-<!-- Left & Right bottom governance notes -->
-<text class="tag" x="136" y="458">启动期 --dry-run 一次裁决</text>
-<text class="tag" x="136" y="482">严禁另起独立代理 omni-gateway</text>
-<text class="tag" x="136" y="506">砍掉 omni-coordd（轻量 spawn）</text>
-<text class="tag" x="136" y="530">强制模式 fail-closed</text>
+<!-- L4: Worker + Optional WorldKV -->
+<rect x="46" y="412" width="330" height="54" rx="8" fill="#e8f3fe" stroke="#3b82c4" stroke-width="1.5"/>
+<text class="m-py-hd" x="211" y="435">Python Worker（538k 行模型层）</text>
+<text class="m-py-sub" x="211" y="454">GPU .contiguous() · Pinned DMA · 线程池 SHA-256</text>
 
-<text class="tag" x="824" y="556">权重 SHA-256 / RDMA 池</text>
-<text class="tag" x="824" y="580">及 N-gram 均保留纯 Python</text>
+<rect x="388" y="412" width="182" height="54" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.4" stroke-dasharray="5,3"/>
+<text class="m-wip-hd" x="479" y="434">轨道 B · WorldKV</text>
+<text class="m-wip-sub" x="479" y="453">P2 · 独立按需评估</text>
+
+<path d="M211 466 V478" stroke="#536b80" stroke-width="1.6" fill="none" marker-end="url(#arr-gray)"/>
+
+<!-- L5: Device Runtime & Native Libraries -->
+<rect x="46" y="482" width="524" height="50" rx="8" fill="#eef2f6" stroke="#7c93a8" stroke-width="1.4"/>
+<text class="m-hw-hd" x="308" y="504">设备运行时与成熟原生库（不重复造轮子）</text>
+<text class="m-hw-sub" x="308" y="522">PyTorch · CUDA Graph · Triton · OpenSSL（hashlib）· PyAV / NVENC</text>
+
+<!-- ==================== CENTER CROSS-BOUNDARY BRIDGE ==================== -->
+<path d="M590 298 H688" stroke="#536b80" stroke-width="2" fill="none" marker-start="url(#arr-gray-bi)" marker-end="url(#arr-gray)"/>
+<rect x="604" y="262" width="72" height="28" rx="5" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
+<text class="bus-tx" x="640" y="280" fill="#1e3a5f">路由 / FFI</text>
+
+<path d="M590 436 H688" stroke="#147a67" stroke-width="2" stroke-dasharray="5,3" fill="none" marker-start="url(#arr-rs)" marker-end="url(#arr-rs)"/>
+<rect x="602" y="400" width="76" height="28" rx="5" fill="#e3f6ef" stroke="#168773" stroke-width="1"/>
+<text class="bus-tx" x="640" y="418" fill="#0d4b40">跨跳 SHM</text>
+
+<!-- ==================== RIGHT DOMAIN: UPSTREAM REUSE + TRACK B + STOP-LOSS ==================== -->
+<rect x="692" y="160" width="560" height="388" rx="12" fill="#fcfdfd" stroke="#b6cad8" stroke-width="1.5"/>
+<text class="grp-hd" x="710" y="185" fill="#10263b">上游复用底座  +  Omni 双轨 Rust 规划与止损边界</text>
+
+<!-- Band 1: Reused Upstream Merged Rust (Green Solid) -->
+<rect x="710" y="200" width="524" height="104" rx="10" fill="#f2fbf7" stroke="#168773" stroke-width="1.5"/>
+<text class="grp-hd" x="726" y="222" fill="#0d4b40" style="font-size:13px">复用上游已合入 Rust 底座（直接对齐 / 编译组合）</text>
+
+<rect x="726" y="234" width="236" height="58" rx="8" fill="#e3f6ef" stroke="#168773" stroke-width="1.4"/>
+<text class="m-rs-hd" x="844" y="259">vllm-cmd + vllm-server</text>
+<text class="m-rs-sub" x="844" y="279">标准文本直连 · #43774 路由钩子</text>
+
+<rect x="974" y="234" width="244" height="58" rx="8" fill="#d4f3e7" stroke="#0f766e" stroke-width="1.5"/>
+<text class="m-rs-hd" x="1096" y="259">vllm-shm-object-storage</text>
+<text class="m-rs-sub" x="1096" y="279">单写多读 SHM + vllm-mm-cache</text>
+
+<!-- Band 2: Omni Track B Planned/Conditional Rust (Orange Dashed) -->
+<rect x="710" y="316" width="524" height="148" rx="10" fill="#fffaf0" stroke="#d97706" stroke-width="1.5" stroke-dasharray="6,3"/>
+<text class="grp-hd" x="726" y="338" fill="#854607" style="font-size:13px">轨道 B · 进程内窄热点（rust-native/ · panic = "unwind"）</text>
+
+<rect x="726" y="350" width="492" height="48" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.4" stroke-dasharray="5,3"/>
+<text class="m-wip-hd" x="972" y="371">omni-audio-core + omni-audio-py（P1 · 已过门槛）</text>
+<text class="m-wip-sub" x="972" y="389">Base64 + G.711 + 连续流 SIMD · 6.3–13.8× · 单核 145→300 路</text>
+
+<rect x="726" y="406" width="492" height="48" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.4" stroke-dasharray="5,3"/>
+<text class="m-wip-hd" x="972" y="427">omni-worldkv-core + -py（P2 · 独立候选）</text>
+<text class="m-wip-sub" x="972" y="445">与 PrefixCache 解耦 · 纯核 + 薄 PyO3 · 零 PyObject 引用</text>
+
+<!-- Band 3: Empirically Stopped / Kept in Python (Blue Dashed) -->
+<rect x="710" y="476" width="524" height="58" rx="10" fill="#eef6ff" stroke="#3b82c4" stroke-width="1.5" stroke-dasharray="5,3"/>
+<text class="m-py-hd" x="972" y="500" style="font-size:13px">实测止损 · 永久留在 Python / GPU（不立项 Rust）</text>
+<text class="m-py-sub" x="972" y="520">视频两跳 SHM (0.61ms) · 浮点帧 (仅1.5×) · SHA-256 (8.4GB/s) · 协调器 · RDMA 池 · 独立网关</text>
+
+<!-- ==================== BOTTOM 3-COLOR LEGEND (MATCHES UPSTREAM.SVG) ==================== -->
+<rect x="28" y="564" width="1224" height="42" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+
+<rect x="72" y="576" width="22" height="18" rx="4" fill="#e3f6ef" stroke="#168773" stroke-width="1.6"/>
+<text class="leg-tx" x="104" y="590">复用上游已合入的 Rust 底座</text>
+
+<rect x="412" y="576" width="22" height="18" rx="4" fill="#fff4e0" stroke="#d97706" stroke-width="1.6" stroke-dasharray="4,2"/>
+<text class="leg-tx" x="444" y="590">计划 / 按需引入的 Omni Rust（双轨物理隔离）</text>
+
+<rect x="854" y="576" width="22" height="18" rx="4" fill="#e8f3fe" stroke="#3b82c4" stroke-width="1.6"/>
+<text class="leg-tx" x="886" y="590">保持为 Python / GPU（虚线蓝 = P0 与实测止损）</text>
 </svg>
