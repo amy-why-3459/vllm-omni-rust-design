@@ -1,0 +1,316 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="840" viewBox="0 0 1600 840" role="img" aria-labelledby="title desc">
+<title id="title">实时世界模型（LingBot）两跳与离线大载荷跨进程流水线回放</title>
+<desc id="desc">上半区回放现状 LingBot 13.71 MiB 视频块从 GPU 到 API 的三段串行拷贝（35.63 ms）及默认 libx264 软编阻塞，中间总线展示纯 Python/GPU 改造契约与离线 400 MiB/SHA-256 实测收益，下半区回放 GPU 连续化 + 锁页直写透传（0.61 ms，58× 压缩）与下一块 GPU 推理满重叠流水线。</desc>
+<defs>
+  <pattern id="hatch-amber" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+    <rect width="8" height="8" fill="#fef0c7"/>
+    <line x1="0" y1="0" x2="0" y2="8" stroke="#e0a42b" stroke-width="3"/>
+  </pattern>
+  <pattern id="hatch-coral" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+    <rect width="8" height="8" fill="#fde2d8"/>
+    <line x1="0" y1="0" x2="0" y2="8" stroke="#d96b43" stroke-width="3"/>
+  </pattern>
+  <pattern id="hatch-slate" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+    <rect width="8" height="8" fill="#64748b"/>
+    <line x1="0" y1="0" x2="0" y2="8" stroke="#475569" stroke-width="3"/>
+  </pattern>
+  <style>
+    text { font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; }
+    .title { font-size: 23px; font-weight: 700; fill: #102438; text-anchor: middle; }
+    .sub { font-size: 13px; fill: #586f84; text-anchor: middle; }
+    .axis-txt { font-size: 11.5px; font-weight: 600; fill: #4c6479; text-anchor: middle; }
+    .domain-hd { font-size: 13px; font-weight: 700; text-anchor: middle; }
+    .domain-sub { font-size: 11px; fill: #4f6478; text-anchor: middle; }
+    .lane-hd { font-size: 12.5px; font-weight: 700; fill: #1c354c; text-anchor: middle; }
+    .lane-sub { font-size: 10.5px; fill: #5f7487; text-anchor: middle; }
+    .blk-w { font-size: 11.5px; font-weight: 700; fill: #ffffff; text-anchor: middle; }
+    .blk-d { font-size: 11px; font-weight: 700; fill: #3b2a14; text-anchor: middle; }
+    .blk-s { font-size: 10.5px; font-weight: 600; fill: #1b364d; text-anchor: middle; }
+    .bus-txt { font-size: 11.5px; font-weight: 700; fill: #1a354d; text-anchor: middle; }
+    .badge-txt { font-size: 11px; font-weight: 700; text-anchor: middle; }
+    .callout { font-size: 11.5px; font-weight: 700; text-anchor: middle; }
+    .leg-txt { font-size: 11.5px; fill: #2c4356; }
+  </style>
+</defs>
+
+<rect width="1600" height="840" fill="#ffffff"/>
+
+<!-- Title -->
+<text class="title" x="800" y="34">实时世界模型（LingBot 13.71 MiB/块）两跳数据面痛点与纯 Python/GPU 透传回放</text>
+<text class="sub" x="800" y="55">NVIDIA L20X + Xeon 8480C 三进程实测（剔除 10 块预热，50 块稳态 P50）· 250 ms 出块节拍示意 · 旁注离线 400 MiB 与权重并行 SHA-256 止损结果</text>
+
+<!-- Time Axis: x=260 (0ms) to x=1560 (600ms) -> 2.167 px/ms, every 60ms = 130px -->
+<!-- Translucent Highlight Bands -->
+<!-- Band 1: Host 2-hop copy waste right after Chunk 0 GPU finish (200ms..236ms -> amplified slightly visually with clear callout, let's use accurate 200ms..260ms = x=693..823) -->
+<rect x="693" y="96" width="130" height="648" fill="#fef08a" fill-opacity="0.30"/>
+<!-- Band 2: Software libx264 default stall (260ms..500ms -> x=823..1343) -->
+<rect x="823" y="96" width="390" height="648" fill="#fecaca" fill-opacity="0.18"/>
+<!-- Band 3: Steady overlapped delivery window (480ms..600ms -> x=1300..1560) -->
+<rect x="1300" y="96" width="260" height="648" fill="#dcfce7" fill-opacity="0.22"/>
+
+<!-- Top Highlight Badges -->
+<rect x="668" y="70" width="180" height="22" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+<text class="badge-txt" x="758" y="85" fill="#92400e">现状三段拷贝空泡 35.6ms</text>
+
+<rect x="920" y="70" width="196" height="22" rx="5" fill="#fee2e2" stroke="#dc2626" stroke-width="1.2"/>
+<text class="badge-txt" x="1018" y="85" fill="#991b1b">默认 libx264 阻塞（401.7ms）</text>
+
+<rect x="1340" y="70" width="180" height="22" rx="5" fill="#dcfce7" stroke="#15803d" stroke-width="1.2"/>
+<text class="badge-txt" x="1430" y="85" fill="#166534">目标零拷贝流水线满重叠</text>
+
+<!-- Axis Header -->
+<text class="axis-txt" x="206" y="109">Time (ms) →</text>
+<g stroke="#e2eaf0" stroke-width="1">
+  <line x1="260" y1="114" x2="1560" y2="114"/>
+  <line x1="260" y1="114" x2="260" y2="744"/>
+  <line x1="390" y1="114" x2="390" y2="744"/>
+  <line x1="520" y1="114" x2="520" y2="744"/>
+  <line x1="650" y1="114" x2="650" y2="744"/>
+  <line x1="780" y1="114" x2="780" y2="744"/>
+  <line x1="910" y1="114" x2="910" y2="744"/>
+  <line x1="1040" y1="114" x2="1040" y2="744"/>
+  <line x1="1170" y1="114" x2="1170" y2="744"/>
+  <line x1="1300" y1="114" x2="1300" y2="744"/>
+  <line x1="1430" y1="114" x2="1430" y2="744"/>
+  <line x1="1560" y1="114" x2="1560" y2="744"/>
+</g>
+<g class="axis-txt">
+  <text x="260" y="109">0ms</text>
+  <text x="390" y="109">60ms</text>
+  <text x="520" y="109">120ms</text>
+  <text x="650" y="109">180ms</text>
+  <text x="780" y="109">240ms</text>
+  <text x="910" y="109">300ms</text>
+  <text x="1040" y="109">360ms</text>
+  <text x="1170" y="109">420ms</text>
+  <text x="1300" y="109">480ms</text>
+  <text x="1430" y="109">540ms</text>
+  <text x="1560" y="109">600ms</text>
+</g>
+
+<!-- Vertical Milestone Dashed Lines (behind bus & callouts) -->
+<line x1="706" y1="96" x2="706" y2="758" stroke="#0f766e" stroke-width="1.5" stroke-dasharray="5,4"/>
+<line x1="823" y1="96" x2="823" y2="758" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="5,4"/>
+<line x1="1210" y1="96" x2="1210" y2="758" stroke="#2563eb" stroke-width="1.5" stroke-dasharray="5,4"/>
+
+<!-- ==================== TOP DOMAIN: BEFORE (CURRENT 2-HOP COPY WASTE) ==================== -->
+<rect x="20" y="118" width="1540" height="264" rx="10" fill="none" stroke="#9aa9cf" stroke-width="1.5"/>
+<rect x="20" y="118" width="122" height="264" rx="10" fill="#eef1fb" stroke="#9aa9cf" stroke-width="1.5"/>
+<text class="domain-hd" x="81" y="218" fill="#1e2f59">现状痛点回放</text>
+<text class="domain-hd" x="81" y="238" fill="#b45309">Before · 路径 A</text>
+<text class="domain-sub" x="81" y="264">GPU 缺 .contiguous()</text>
+<text class="domain-sub" x="81" y="281">两跳全量复制像素</text>
+<text class="domain-sub" x="81" y="298">总就绪 P50 35.63ms</text>
+<text class="domain-sub" x="81" y="315">400MiB 耗 1305ms</text>
+
+<g stroke="#d9e2ec" stroke-width="1">
+  <line x1="142" y1="184" x2="1560" y2="184"/>
+  <line x1="142" y1="250" x2="1560" y2="250"/>
+  <line x1="142" y1="316" x2="1560" y2="316"/>
+  <line x1="260" y1="118" x2="260" y2="382"/>
+</g>
+<text class="lane-hd" x="201" y="148">GPU Worker</text>
+<text class="lane-sub" x="201" y="165">DiT/VAE + CPU交织</text>
+
+<text class="lane-hd" x="201" y="214">第一跳 · SHM</text>
+<text class="lane-sub" x="201" y="231">每块动态建段复制</text>
+
+<text class="lane-hd" x="201" y="280">Stage → API</text>
+<text class="lane-sub" x="201" y="297">解包 + tobytes ZMQ</text>
+
+<text class="lane-hd" x="201" y="346">API 编码 &amp; WS</text>
+<text class="lane-sub" x="201" y="363">PyAV fMP4 封装</text>
+
+<!-- Lane 1 (Before): GPU Worker DiT/VAE + non-contiguous CPU interleave -->
+<rect x="268" y="132" width="420" height="36" rx="6" fill="#ea7a2e"/>
+<text class="blk-w" x="478" y="154">Chunk k · GPU DiT + VAE 解码（~200ms 示意）</text>
+
+<rect x="694" y="132" width="102" height="36" rx="6" fill="url(#hatch-amber)" stroke="#d97706" stroke-width="1.3"/>
+<text class="blk-d" x="745" y="154">CPU交织 7ms</text>
+
+<rect x="802" y="132" width="414" height="36" rx="6" fill="#ea7a2e"/>
+<text class="blk-w" x="1009" y="154">Chunk k+1 · GPU DiT + VAE 解码</text>
+
+<rect x="1222" y="132" width="102" height="36" rx="6" fill="url(#hatch-amber)" stroke="#d97706" stroke-width="1.3"/>
+<text class="blk-d" x="1273" y="154">CPU交织 7ms</text>
+
+<rect x="1330" y="132" width="218" height="36" rx="6" fill="#ea7a2e"/>
+<text class="blk-w" x="1439" y="154">Chunk k+2 · GPU 推理...</text>
+
+<!-- Lane 2 (Before): Hop 1 dynamic SHM -->
+<rect x="268" y="198" width="420" height="36" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+<text class="blk-s" x="478" y="220">空闲等待 Worker 输出</text>
+
+<rect x="720" y="198" width="128" height="36" rx="6" fill="url(#hatch-coral)" stroke="#c2410c" stroke-width="1.3"/>
+<text class="blk-d" x="784" y="220">动态SHM 14.6ms</text>
+
+<rect x="856" y="198" width="384" height="36" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+<text class="blk-s" x="1048" y="220">等待 Chunk k+1（离线 400MiB 单跳需 311ms）</text>
+
+<rect x="1248" y="198" width="128" height="36" rx="6" fill="url(#hatch-coral)" stroke="#c2410c" stroke-width="1.3"/>
+<text class="blk-d" x="1312" y="220">动态SHM 14.6ms</text>
+
+<!-- Lane 3 (Before): Stage unpacks + arr.tobytes() ZMQ full copy -->
+<rect x="268" y="264" width="450" height="36" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+<text class="blk-s" x="493" y="286">Stage 空闲</text>
+
+<rect x="760" y="264" width="144" height="36" rx="6" fill="#dc4c3e"/>
+<text class="blk-w" x="832" y="286">tobytes+ZMQ 14.1ms</text>
+
+<rect x="912" y="264" width="368" height="36" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+<text class="blk-s" x="1096" y="286">Stage 不消费像素却整块拷入再拷出</text>
+
+<rect x="1288" y="264" width="144" height="36" rx="6" fill="#dc4c3e"/>
+<text class="blk-w" x="1360" y="286">tobytes+ZMQ 14.1ms</text>
+
+<!-- Lane 4 (Before): API PyAV default libx264 stall -->
+<rect x="268" y="330" width="550" height="36" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+<text class="blk-s" x="543" y="352">等待两跳像素就绪（累计浪费 35.63ms / P99 41.17ms）</text>
+
+<rect x="826" y="330" width="382" height="36" rx="6" fill="url(#hatch-slate)" stroke="#334155" stroke-width="1.3"/>
+<text class="blk-w" x="1017" y="352">PyAV 默认 crf=18 软编 401.7ms（远超 250ms 节拍！）</text>
+
+<rect x="1216" y="330" width="332" height="36" rx="6" fill="#dc4c3e"/>
+<text class="blk-w" x="1382" y="352">Chunk k+1 编码排队积压 · 画面卡顿</text>
+
+<!-- ==================== MIDDLE BUS: PURE PYTHON / GPU P0 CONTRACT BUS ==================== -->
+<rect x="20" y="396" width="1540" height="44" rx="8" fill="#f1f6fb" stroke="#9db7cf" stroke-width="1.4"/>
+<text class="bus-txt" x="138" y="422">纯 Python / GPU 零 Rust 改造总线</text>
+<line x1="252" y1="402" x2="252" y2="434" stroke="#bfd1e2" stroke-width="1.2"/>
+
+<rect x="266" y="404" width="286" height="28" rx="6" fill="#dbeafe" stroke="#60a5fa" stroke-width="1.2"/>
+<text class="bus-txt" x="409" y="422">① GPU .contiguous() 消 CPU 交织 (-81%)</text>
+
+<rect x="566" y="404" width="318" height="28" rx="6" fill="#dcfce7" stroke="#34d399" stroke-width="1.2"/>
+<text class="bus-txt" x="725" y="422">② 锁页直写 + Stage 透传 64B 句柄 (58×)</text>
+
+<rect x="898" y="404" width="302" height="28" rx="6" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.2"/>
+<text class="bus-txt" x="1049" y="422">③ 编码后显式 release() + ultrafast/NVENC</text>
+
+<rect x="1214" y="404" width="334" height="28" rx="6" fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.2"/>
+<text class="bus-txt" x="1381" y="422">④ 离线: 8T copy_(17.7×) + 线程池 SHA256(8.4GB/s)</text>
+
+<!-- ==================== BOTTOM DOMAIN: AFTER (P0 PURE PYTHON/GPU OVERLAPPED PIPELINE) ==================== -->
+<rect x="20" y="454" width="1540" height="264" rx="10" fill="none" stroke="#4ea8c4" stroke-width="1.5"/>
+<rect x="20" y="454" width="122" height="264" rx="10" fill="#dff5fb" stroke="#4ea8c4" stroke-width="1.5"/>
+<text class="domain-hd" x="81" y="550" fill="#0d4a5e">重构后预期回放</text>
+<text class="domain-hd" x="81" y="570" fill="#0f766e">After · P0 透传</text>
+<text class="domain-sub" x="81" y="596">零 Rust · 彻底收口</text>
+<text class="domain-sub" x="81" y="613">B2 透传 2.81ms</text>
+<text class="domain-sub" x="81" y="630">B3 锁页 0.61ms</text>
+<text class="domain-sub" x="81" y="647">GPU/编码完全重叠</text>
+
+<g stroke="#d5e9f0" stroke-width="1">
+  <line x1="142" y1="520" x2="1560" y2="520"/>
+  <line x1="142" y1="586" x2="1560" y2="586"/>
+  <line x1="142" y1="652" x2="1560" y2="652"/>
+  <line x1="260" y1="454" x2="260" y2="718"/>
+</g>
+<text class="lane-hd" x="201" y="484">GPU Worker</text>
+<text class="lane-sub" x="201" y="501">连续化 + Pinned DMA</text>
+
+<text class="lane-hd" x="201" y="550">共享区 Ring</text>
+<text class="lane-sub" x="201" y="567">单写零拷贝借用</text>
+
+<text class="lane-hd" x="201" y="616">Stage（纯控制）</text>
+<text class="lane-sub" x="201" y="633">原样转发 64B 句柄</text>
+
+<text class="lane-hd" x="201" y="682">API 编码 &amp; WS</text>
+<text class="lane-sub" x="201" y="699">ultrafast + release()</text>
+
+<!-- Lane 1 (After): Back-to-back GPU chunks with 0.56ms pinned D2H! -->
+<rect x="268" y="468" width="420" height="36" rx="6" fill="#0d9488"/>
+<text class="blk-w" x="478" y="490">Chunk k · GPU DiT + VAE + .contiguous()</text>
+
+<rect x="692" y="468" width="12" height="36" rx="3" fill="#10b981"/>
+
+<rect x="708" y="468" width="420" height="36" rx="6" fill="#0d9488"/>
+<text class="blk-w" x="918" y="490">Chunk k+1 · GPU 零空泡立即启动（满重叠）</text>
+
+<rect x="1132" y="468" width="12" height="36" rx="3" fill="#10b981"/>
+
+<rect x="1148" y="468" width="400" height="36" rx="6" fill="#0d9488"/>
+<text class="blk-w" x="1348" y="490">Chunk k+2 · GPU 持续满载</text>
+
+<!-- Lane 2 (After): Pre-mapped SHM zero-copy lease -->
+<rect x="268" y="534" width="420" height="36" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text class="blk-s" x="478" y="556">预注册 Pinned SHM 槽位空闲（按需溢出防膨胀）</text>
+
+<rect x="692" y="534" width="136" height="36" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="1.3"/>
+<text class="blk-s" x="760" y="556" fill="#166534">DMA 0.56ms → 借用中</text>
+
+<rect x="836" y="534" width="290" height="36" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text class="blk-s" x="981" y="556">Chunk k 已显式 release() 归还槽位</text>
+
+<rect x="1132" y="534" width="136" height="36" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="1.3"/>
+<text class="blk-s" x="1200" y="556" fill="#166534">DMA 0.56ms → 借用中</text>
+
+<rect x="1276" y="534" width="272" height="36" rx="6" fill="#ecfdf5" stroke="#10b981" stroke-width="1.2"/>
+<text class="blk-s" x="1412" y="556" fill="#065f46">离线 400MiB: 按需SHM + 8T copy_ 73.9ms</text>
+
+<!-- Lane 3 (After): Stage forwards 64-byte handle in 0.05ms -->
+<rect x="268" y="600" width="424" height="36" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text class="blk-s" x="480" y="622">Stage 仅调度控制流，不碰像素字节</text>
+
+<rect x="700" y="600" width="112" height="36" rx="6" fill="#2563eb"/>
+<text class="blk-w" x="756" y="622">透传句柄 0.05ms</text>
+
+<rect x="820" y="600" width="312" height="36" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text class="blk-s" x="976" y="622">零 tobytes() · 零额外主机拷贝</text>
+
+<rect x="1140" y="600" width="112" height="36" rx="6" fill="#2563eb"/>
+<text class="blk-w" x="1196" y="622">透传句柄 0.05ms</text>
+
+<rect x="1260" y="600" width="288" height="36" rx="6" fill="#eff6ff" stroke="#60a5fa" stroke-width="1.2"/>
+<text class="blk-s" x="1404" y="622" fill="#1e40af">离线浮点帧前移 GPU 量化 · 省 75% PCIe</text>
+
+<!-- Lane 4 (After): API zero-copy encode with ultrafast/NVENC (45.6ms) + explicit release() -->
+<rect x="268" y="666" width="434" height="36" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text class="blk-s" x="485" y="688">就绪延迟从 35.63ms 压至 0.61ms（B2: 2.81ms）</text>
+
+<rect x="706" y="666" width="124" height="36" rx="6" fill="#14b8a6"/>
+<text class="blk-w" x="768" y="688">ultrafast 45.6ms</text>
+
+<rect x="836" y="666" width="296" height="36" rx="6" fill="#ecfdf5" stroke="#10b981" stroke-width="1.2"/>
+<text class="blk-s" x="984" y="688" fill="#065f46">WS 发出 + release()（与 Chunk k+1 满重叠）</text>
+
+<rect x="1146" y="666" width="124" height="36" rx="6" fill="#14b8a6"/>
+<text class="blk-w" x="1208" y="688">ultrafast 45.6ms</text>
+
+<rect x="1276" y="666" width="272" height="36" rx="6" fill="#10b981"/>
+<text class="blk-w" x="1412" y="688">冷启动 SHA-256: 6.4s → 1.1s (8.4 GB/s)</text>
+
+<!-- Bottom Milestone Callout Pills -->
+<rect x="334" y="748" width="386" height="28" rx="6" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.3"/>
+<text class="callout" x="527" y="766" fill="#065f46">目标就绪：B3 锁页直写 0.61ms / B2 透传 2.81ms（58×）</text>
+
+<rect x="734" y="748" width="356" height="28" rx="6" fill="#fef2f2" stroke="#dc2626" stroke-width="1.3"/>
+<text class="callout" x="912" y="766" fill="#991b1b">现状就绪：35.63ms 才开始编码，默认软编 401.7ms</text>
+
+<rect x="1104" y="748" width="456" height="28" rx="6" fill="#eff6ff" stroke="#2563eb" stroke-width="1.3"/>
+<text class="callout" x="1332" y="766" fill="#1e40af">结论：视频两跳、400MiB、浮点帧与 SHA-256 均无需写 Rust</text>
+
+<!-- Legend Row -->
+<g transform="translate(86, 796)">
+  <rect x="0" y="0" width="16" height="14" rx="3" fill="#ea7a2e"/>
+  <text class="leg-txt" x="22" y="12">橙 = 现状 GPU 推理</text>
+
+  <rect x="172" y="0" width="16" height="14" rx="3" fill="url(#hatch-amber)" stroke="#d97706" stroke-width="1"/>
+  <text class="leg-txt" x="194" y="12">斜纹黄 = CPU 非连续交织 7ms</text>
+
+  <rect x="394" y="0" width="16" height="14" rx="3" fill="url(#hatch-coral)" stroke="#c2410c" stroke-width="1"/>
+  <text class="leg-txt" x="416" y="12">斜纹橙 = 动态 SHM 建段 14.6ms</text>
+
+  <rect x="630" y="0" width="16" height="14" rx="3" fill="#dc4c3e"/>
+  <text class="leg-txt" x="652" y="12">红 = tobytes() ZMQ / 积压</text>
+
+  <rect x="836" y="0" width="16" height="14" rx="3" fill="#0d9488"/>
+  <text class="leg-txt" x="858" y="12">深青 = GPU 满重叠执行</text>
+
+  <rect x="1032" y="0" width="16" height="14" rx="3" fill="#2563eb"/>
+  <text class="leg-txt" x="1054" y="12">蓝 = 零解包句柄透传（0.05ms）</text>
+
+  <rect x="1276" y="0" width="16" height="14" rx="3" fill="#14b8a6"/>
+  <text class="leg-txt" x="1298" y="12">青 = ultrafast 编码重叠</text>
+</g>
+</svg>

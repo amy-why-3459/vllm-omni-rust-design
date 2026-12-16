@@ -11,8 +11,8 @@ const template = read('template.html');
 const number = n => String(n).padStart(2, '0');
 const esc = md.utils.escapeHtml;
 const alias = {background:'summary',workloads:'workloads-1',upstream:'architecture-4',risks:'release-3'};
-const views = [['fig-12','Omni 全景'],['fig-30','上游 vLLM'],['fig-5','视频两跳'],['fig-15','共享内存'],['fig-21','全双工路径']];
-const quick = '<div class="quickstart"><a href="#overall">查看架构全景 →</a><a href="#motivation">重构动机</a><a href="#why-rust">为什么选 Rust</a><a href="#measurements">CPU 实测</a><a href="#transport">数据传输</a></div>';
+const views = [['fig-12','Omni 全景'],['fig-30','上游 vLLM'],['fig-34','全双工回放'],['fig-35','视频两跳回放'],['fig-15','共享内存'],['fig-21','全双工路径']];
+const quick = '<div class="quickstart"><a href="#overall">查看架构全景 →</a><a href="#python-pain">Python 痛点</a><a href="#why-rust">为什么选 Rust</a><a href="#fig-34">全双工回放</a><a href="#fig-35">视频两跳回放</a><a href="#measurements">CPU 实测</a></div>';
 const atlas = '<section id="overall" aria-label="架构全景"><div class="atlas" role="group" aria-label="架构图切换"><strong>架构全景</strong>' +
   views.map(([id,label],i)=>'<button type="button" data-view="'+id+'" aria-pressed="'+(i===0)+'">'+label+'</button>').join('')+'</div>';
 
@@ -76,10 +76,10 @@ function build(diagrams){
   let body = source.replace(/^\*\*阅读入口\*\*.+$/m,'').replace(/<a id="overall"><\/a>\n\n/,'');
   body = body.replace(/^<a id="([^"]+)"><\/a>\n\n(#{2,4}) (.+)$/gm,(_,id,h,title)=>{
     const parts=title.match(/^(\d+(?:\.\d+)*|附录)\.?\s+(.+)/);
-    if(h.length===2 || ['motivation','why-rust','benefits','scale','paths','measurements','shm-results','offline-results','principles','upstream-model','architecture-1','transport','services','services-4','services-5'].includes(id)){
+    if(h.length===2 || ['motivation','python-pain','why-rust','benefits','scale','paths','measurements','shm-results','offline-results','principles','upstream-model','architecture-1','transport','services','services-4','services-5'].includes(id)){
       const sign=h.length===2 ? (parts[1]==='附录'?'附':number(parts[1])) : (h.length===4?'·':parts[1]);
       const short={architecture:'总体目标架构',decision:'模块评估矩阵与优先级',modules:'核心模块详细设计',
-        release:'构建、打包与多平台 CI/CD',upstream:'与上游 Rust Frontend 协同',measurements:'实测 · 音频与 GIL 瓶颈',
+        release:'构建、打包与多平台 CI/CD',upstream:'与上游 Rust Frontend 协同','python-pain':'Python 运行时痛点',measurements:'实测 · 音频与 GIL 瓶颈',
         'shm-results':'实测 · 视频真卡两跳','offline-results':'实测 · 离线 Diffusion',paths:'三类场景与性能证据','architecture-1':'Omni 双轨全景',transport:'跨跳 SHM 与防漂移',
         'services-4':'轻量协调器与路由','services-5':'缓存、内存池与权重'}[id]||parts[2];
       chapterLinks.push('<a'+(h.length>2?' class="sub"':'')+' href="#'+id+'"><span>'+sign+'</span><em>'+md.renderInline(short)+'</em></a>');
@@ -97,7 +97,7 @@ function build(diagrams){
   md.renderer.rules.fence=(tokens,i,options,env,self)=>{
     if(tokens[i].info.trim()!=='mermaid') return baseFence(tokens,i,options,env,self);
     const {id,n,title,desc}=captions[index];
-    const customSvg = {'fig-12':'overall.svg','fig-31':'problems.svg'}[id];
+    const customSvg = {'fig-12':'overall.svg','fig-31':'problems.svg','fig-34':'replay_duplex.svg','fig-35':'replay_video.svg'}[id];
     const svg = customSvg ? read(customSvg) : diagrams[index];
     assert.equal(n,++index);
     const [, ,width,height]=svg.match(/viewBox="([-.\d]+ [-.\d]+) ([.\d]+) ([.\d]+)"/);

@@ -6,7 +6,7 @@
 
 **总体方案**　Python 保留模型、调度主体、Worker 和多阶段编排。**先收口无需跨语言的纯 Python / GPU 优化**（GPU 侧布局连续化、跨两跳 SHM 句柄透传、音频流式缓存、轻量 `spawn` 协调器、线程池并行 SHA-256、`bisect` 内存池），作为真实基线 `B`。在此基础上实行**物理双轨、窄范围引入 Rust**：中长期前端与实时路由通过上游 `vllm-cmd` / `Server::router_extension`（`#74422` / `#74449`）编译为**单进程单端口扩展**，不再另起独立代理 `omni-gateway` 或协调守护进程 `omni-coordd`；进程内 `vllm-omni-native` 仅对端到端证明优化后 Python 仍打满 CPU 的极少数自闭环热点，按上游 `#72875` 的“纯 Rust 核心 + 薄 PyO3 绑定（`unwind`）”模式独立立项，启动期一次性裁决，不做运行中静默降级。
 
-**阅读入口**　[重构动机](#motivation) · [为什么选 Rust](#why-rust) · [三类场景实测](#paths) · [音频与摸顶压测](#measurements) · [模块优先级](#decision) · [架构全景](#overall) · [实施与验收](#delivery) · [复核索引](#evidence)
+**阅读入口**　[重构动机](#motivation) · [Python 痛点](#python-pain) · [为什么选 Rust](#why-rust) · [三类场景实测](#paths) · [音频与摸顶压测](#measurements) · [模块优先级](#decision) · [架构全景](#overall) · [实施与验收](#delivery) · [复核索引](#evidence)
 
 <a id="background"></a>
 
@@ -61,6 +61,22 @@ flowchart TB
     class V2,W2,D2 sol
     class BASE base
 ```
+
+<a id="python-pain"></a>
+
+#### Python 语言与 CPython 运行时的五大痛点
+
+在把架构与算法欠账（如逐块重建滤波器、GPU 漏 `.contiguous()`、重复拷贝）收口之后，vLLM-Omni 在多模态高并发实时场景下依然会撞上 **Python 语言本身与 CPython 运行时的五类结构性痛点**：
+
+| Python / CPython 痛点 | 底层机理 | vLLM-Omni 实测与源码证据 | 能否在纯 Python 内彻底绕开？ |
+|---|---|---|---|
+| **1. GIL 导致 CPU 密集多路“负扩展”** | CPython 全局解释器锁令多线程字节码与小临时对象创建互斥争抢，线程越多反而越慢 | 44.1 kHz 连续流音频入口用 `ThreadPoolExecutor`：**2 线程吞吐倒退 16.5%，4 线程倒退 30.5%**（`17.9k → 12.4k blocks/s`），而 Rust PyO3 释放 GIL 后 4 线程达 **`32.3×`**（[1.5.7](#measurements)） | **不能**（除非切多进程承担 IPC/状态分裂税，或下沉至释放 GIL 的原生扩展） |
+| **2. 单核 `asyncio` 事件循环天花板与雪崩** | WebSocket 收发、JSON 编解码、会话状态机与日志全挤在单一事件循环线程；一旦逼近 90% CPU 无法借用空闲核，微小同步阻塞即引发全量连接掉音雪崩 | 单核全双工摸顶（[1.5.6](#duplex-saturation)）：即使做完 P0 连续流缓存，`C=192` 仍打满 `97.8%` 撞墙（lag P99 `81.0 ms`）；卸载音频后，`C=320` 依然被 **JSON (42.6%) + WS (21.4%) + `asyncio` (21.4%)** 封顶在 ~300 路/核 | **局部缓解后仍有绝对上限**（单核约 300 路；突破需多 Worker 亲和路由或轨道 A 原生事件循环） |
+| **3. 高频小块的解释器分发与临时对象税** | 即使核心计算落在 NumPy/C，每个 20 ms 块仍需反复穿过解释器并分配多个短生命周期 `bytes` / `ndarray` / `dict`，放大 CPU 与 GC/RSS 抖动 | 128 路 × 50 Hz = 6,400 次/秒音频入站下，优化后 Python 连续流仍吃掉单核 **54–55% CPU**；Python 3.13 移除 `audioop` 后 G.711 退回纯 NumPy 多轮临时数组分配，单块再增 **+22%**（[1.5.7](#measurements)） | **难以消除**（需整链融合成单次原生零分配调用，即轨道 B `omni-audio-core`） |
+| **4. 缺乏编译期所有权与确定性析构（RAII）** | 依赖引用计数与延迟 GC（`__del__`），在异常 traceback 栈帧捕获、协程取消或循环引用时回收时机不可控；无法编译期约束“只读借用”与“写者覆写”互斥 | 一旦从一次性 SHM 升级为有限容量的复用环形池，沿用现有 `_SharedMemoryLease.__del__`（[`ipc.py#L49`](https://github.com/vllm-project/vllm-omni/blob/1729151118ce95b3afc69bbd3cee8d4f0759d5b9/vllm_omni/diffusion/ipc.py#L49)）会钉死槽位导致死锁 | **靠工程契约规避**（改为显式 `release()` / `on_consumed` 回调 + 按需溢出回退，不靠 GC） |
+| **5. 多进程绕开 GIL 带来的跨进程拷贝与 `fork` 税** | 为规避 GIL 拆成 `API / Coordinator / Stage / Worker` 多进程，引发 `fork` 与 CUDA/ZMQ 冲突、重导入沉重依赖栈、大载荷跨跳序列化复制及会话状态难共享 | LingBot 13.71 MiB 经两跳拷贝现状耗时 **`35.63 ms`**、400 MiB 离线载荷高达 **`1305 ms`**；协调器 `runtime.py#L66` 因 `spawn` 重导入被迫用不安全的 `fork` | **可以基本解决**（GPU `.contiguous()` + 跨两跳 SHM 透传压至 **`0.61–2.81 ms`**；轻量 `zmq`-only `spawn` 协调器） |
+
+**痛点边界结论**　把“Python 固有天花板”和“可由架构/GPU 解决的工程问题”分开，就能避免两个极端：第 4、5 类痛点通过 **纯 Python / GPU 架构重构** 即可拿到 12–58× 收益（见 [视频两跳与离线回放](#fig-35)）；真正倒逼引入 Rust 的，是高并发实时流下直接撞上第 1、2、3 类天花板的热点（见 [全双工单核回放](#fig-34)）。
 
 <a id="fig-1"></a>
 
@@ -400,6 +416,21 @@ xychart-beta
     bar [99.5, 45.4, 22.2, 85.0, 42.7]
 ```
 
+<a id="fig-34"></a>
+
+**图 12　全双工语音高并发（C=128 单核）Python 痛点与重构后流水线回放**（上区为现状音频/双次 JSON/事件循环饱和掉音痛点，中轴为四阶段改造契约，下区为 P0 + 轨道 B 融合后的低占用平稳回放；独立高清 SVG 渲染）
+
+```mermaid
+flowchart TB
+    subgraph Before["Before · 现状单核 C=128 痛点"]
+        B1["入站音频占 55% CPU（4T GIL 退化 -30.5%）"] --> B2["DuplexJournal 二次 JSON 序列化占 16–22%"] --> B3["asyncio 事件循环饱和 · lag P99 81–93ms · 出站掉音"]
+    end
+    subgraph After["After · P0 + 轨道 B PyO3/SIMD 预期"]
+        A1["PyO3+SIMD 融合 6–9μs/块（音频仅占 10.9%）"] --> A2["同进程单主 event_guard + 单次 JSON 估算"] --> A3["C=128 CPU 42.7% · lag P99 1.29ms · 单核上限 45→145→300 路"]
+    end
+    Before -->|"P0 连续流 + journal 去重 + P1 PyO3 融合"| After
+```
+
 **撞墙点 `py-spy` 叶子栈归因（回答“Python 到底死在哪”）**：
 
 | 撞墙配置（100 Hz 叶子栈采样） | 音频 Base64 + 重采样 | JSON 编解码 | WebSocket 协议帧 | `asyncio` 事件循环 | `journal` / `delivery` 逻辑 |
@@ -431,7 +462,7 @@ xychart-beta
 
 <a id="fig-28"></a>
 
-**图 12　修正 SIMD 与 PyO3 后，优化 NumPy 与 Rust 原型耗时对比**（500 稳态块均值，单位 μs/块，越低越好）
+**图 13　修正 SIMD 与 PyO3 后，优化 NumPy 与 Rust 原型耗时对比**（500 稳态块均值，单位 μs/块，越低越好）
 
 ```mermaid
 xychart-beta
@@ -479,7 +510,7 @@ xychart-beta
 
 <a id="fig-29"></a>
 
-**图 13　LingBot 13.71 MiB 视频块真卡两跳总就绪耗时**（剔除 10 块预热，50 块稳态 P50，单位 ms/块，四组均未写 Rust）
+**图 14　LingBot 13.71 MiB 视频块真卡两跳总就绪耗时**（剔除 10 块预热，50 块稳态 P50，单位 ms/块，四组均未写 Rust）
 
 ```mermaid
 xychart-beta
@@ -487,6 +518,21 @@ xychart-beta
     x-axis ["A · 现状两跳", "B1 · 仅修连续+mv", "B2 · 跨跳SHM透传", "B3 · 锁页直写透传"]
     y-axis "ms / 块（P50）" 0 --> 40
     bar [35.63, 29.39, 2.81, 0.61]
+```
+
+<a id="fig-35"></a>
+
+**图 15　实时世界模型两跳与离线大载荷跨进程流水线回放**（上区为现状三段拷贝空泡 35.63ms 与默认 libx264 阻塞，中轴为纯 Python/GPU 零 Rust 改造总线，下区为锁页直写透传 0.61ms 与下一块 GPU 推理满重叠；独立高清 SVG 渲染）
+
+```mermaid
+flowchart TB
+    subgraph BeforeV["Before · 现状两跳拷贝与软编阻塞"]
+        V1["GPU 非连续 CPU 交织 7.0ms"] --> V2["第一跳动态 SHM 14.6ms"] --> V3["Stage 解包 + tobytes ZMQ 14.1ms（总 35.6ms）"] --> V4["默认 libx264 401.7ms 击穿 250ms 节拍"]
+    end
+    subgraph AfterV["After · 纯 Python/GPU 透传满重叠（零 Rust）"]
+        W1["GPU .contiguous() + Pinned DMA 0.56ms"] --> W2["Stage 零解包透传 64B 句柄 0.05ms（总 0.61ms · 58×）"] --> W3["API 借用视图 + ultrafast 45.6ms 与下块 GPU 满重叠 + release()"]
+    end
+    BeforeV -->|"纯 Python/GPU 改造（离线 400MiB 17.7× · SHA-256 8.4GB/s）"| AfterV
 ```
 
 **补充对照 · 单跳 SHM 剔除预热复测与 API 侧 PyAV `FragmentedMP4Muxer` 编码实测**：
@@ -516,7 +562,7 @@ xychart-beta
 
 <a id="fig-33"></a>
 
-**图 14　400 MiB 离线视频两跳跨进程传输耗时**（剔除 3 块预热，12 块稳态 P50，单位 ms，三组均未写 Rust）
+**图 16　400 MiB 离线视频两跳跨进程传输耗时**（剔除 3 块预热，12 块稳态 P50，单位 ms，三组均未写 Rust）
 
 ```mermaid
 xychart-beta
@@ -585,7 +631,7 @@ xychart-beta
 
 <a id="fig-10"></a>
 
-**图 15　三组对照各回答一个问题**
+**图 17　三组对照各回答一个问题**
 
 ```mermaid
 flowchart TB
@@ -619,7 +665,7 @@ flowchart TB
 
 <a id="fig-11"></a>
 
-**图 16　同样的 IPC 三倍加速，对端到端延迟的影响**（计算示例，横轴为优化前串行 IPC 耗时）
+**图 18　同样的 IPC 三倍加速，对端到端延迟的影响**（计算示例，横轴为优化前串行 IPC 耗时）
 
 ```mermaid
 xychart-beta
@@ -674,7 +720,7 @@ xychart-beta
 
 <a id="fig-30"></a>
 
-**图 17　上游 vLLM 的双轨 Rust 架构与可复用组件**（橙色为上游 Rust 前端与内核组件，蓝色为 Python，虚线为启动/扩展关系）
+**图 19　上游 vLLM 的双轨 Rust 架构与可复用组件**（橙色为上游 Rust 前端与内核组件，蓝色为 Python，虚线为启动/扩展关系）
 
 ```mermaid
 flowchart TB
@@ -714,7 +760,7 @@ vLLM-Omni 与上游最核心的架构差异不是“需要一套不同的 HTTP �
 
 <a id="fig-12"></a>
 
-**图 18　vLLM-Omni 目标架构与 Python / Rust 双轨分工**（实线为请求与控制流，绿色点虚线为跨跳 SHM 数据直达，橙色为物理隔离的两条 Rust 演进轨，蓝色保留 Python）
+**图 20　vLLM-Omni 目标架构与 Python / Rust 双轨分工**（实线为请求与控制流，绿色点虚线为跨跳 SHM 数据直达，橙色为物理隔离的两条 Rust 演进轨，蓝色保留 Python）
 
 ```mermaid
 flowchart TB
@@ -755,7 +801,7 @@ flowchart TB
 
 <a id="fig-13"></a>
 
-**图 19　轨道 B 跨语言调用按整批闭环进行，有限资源使用显式释放**
+**图 21　轨道 B 跨语言调用按整批闭环进行，有限资源使用显式释放**
 
 ```mermaid
 sequenceDiagram
@@ -821,7 +867,7 @@ rust-frontend/                         [P2 · 随上游 #74422/#74449 定稿后�
 
 <a id="fig-15"></a>
 
-**图 20　跨两跳句柄透传与单写多读环形缓冲**（复用现有 ZMQ 控制帧传签名句柄，零 `eventfd`，Stage 不解包复制）
+**图 22　跨两跳句柄透传与单写多读环形缓冲**（复用现有 ZMQ 控制帧传签名句柄，零 `eventfd`，Stage 不解包复制）
 
 ```mermaid
 flowchart TB
@@ -851,7 +897,7 @@ flowchart TB
 
 <a id="fig-16"></a>
 
-**图 21　显式释放与溢出回退的槽位状态机**（慢消费者触发按需回退，不拖垮整条通道）
+**图 23　显式释放与溢出回退的槽位状态机**（慢消费者触发按需回退，不拖垮整条通道）
 
 ```mermaid
 stateDiagram-v2
@@ -878,7 +924,7 @@ stateDiagram-v2
 
 <a id="fig-17"></a>
 
-**图 22　设备直写的时序约束**（仅在普通跨跳透传确认不足后作为后续可选路径）
+**图 24　设备直写的时序约束**（仅在普通跨跳透传确认不足后作为后续可选路径）
 
 ```mermaid
 sequenceDiagram
@@ -911,7 +957,7 @@ sequenceDiagram
 
 <a id="fig-18"></a>
 
-**图 23　固定大槽方案对 `/dev/shm` 容量的敏感度警示**（示例为 4 个独立通道，每槽 600 MB，未含元数据）
+**图 25　固定大槽方案对 `/dev/shm` 容量的敏感度警示**（示例为 4 个独立通道，每槽 600 MB，未含元数据）
 
 ```mermaid
 xychart-beta
@@ -933,7 +979,7 @@ P0 先修复 [`serialization.py#L109`](https://github.com/vllm-project/vllm-omni
 
 <a id="fig-19"></a>
 
-**图 24　同一元数据协议的三种载荷承载方式**
+**图 26　同一元数据协议的三种载荷承载方式**
 
 ```mermaid
 flowchart TB
@@ -967,7 +1013,7 @@ flowchart TB
 
 <a id="fig-20"></a>
 
-**图 25　同一个流的两种分块语义**
+**图 27　同一个流的两种分块语义**
 
 ```mermaid
 flowchart TB
@@ -1027,7 +1073,7 @@ flowchart TB
 
 <a id="fig-21"></a>
 
-**图 26　单主原子语义下的全双工语音请求、打断与回放路径**（`journal` 与 `invalidate` 始终处于同一进程原子临界区内）
+**图 28　单主原子语义下的全双工语音请求、打断与回放路径**（`journal` 与 `invalidate` 始终处于同一进程原子临界区内）
 
 ```mermaid
 sequenceDiagram
@@ -1046,7 +1092,7 @@ sequenceDiagram
 
 <a id="fig-22"></a>
 
-**图 27　重连请求的成功边界**
+**图 29　重连请求的成功边界**
 
 ```mermaid
 flowchart TB
@@ -1081,7 +1127,7 @@ flowchart TB
 
 <a id="fig-23"></a>
 
-**图 28　成员变化的可观测时间点**（Python 轻量 `spawn` 入口 + 事件立即推送）
+**图 30　成员变化的可观测时间点**（Python 轻量 `spawn` 入口 + 事件立即推送）
 
 ```mermaid
 flowchart LR
@@ -1119,7 +1165,7 @@ flowchart LR
 
 <a id="fig-24"></a>
 
-**图 29　双轨构建产物与启动期一次性选择**
+**图 31　双轨构建产物与启动期一次性选择**
 
 ```mermaid
 flowchart TB
@@ -1161,7 +1207,7 @@ flowchart TB
 
 <a id="fig-25"></a>
 
-**图 30　实例级灰度与安全回滚**（启动期锁定后端，异常时按实例摘流回滚而非请求中途切协议）
+**图 32　实例级灰度与安全回滚**（启动期锁定后端，异常时按实例摘流回滚而非请求中途切协议）
 
 ```mermaid
 flowchart TB
@@ -1188,7 +1234,7 @@ flowchart TB
 
 <a id="fig-26"></a>
 
-**图 31　从纯 Python / GPU 优化到双轨按需演进**
+**图 33　从纯 Python / GPU 优化到双轨按需演进**
 
 ```mermaid
 flowchart TB
@@ -1229,7 +1275,7 @@ flowchart TB
 
 <a id="fig-27"></a>
 
-**图 32　世界模型端到端测量点**（控制事件与下一块可能错位，需要记录真正应用的块号）
+**图 34　世界模型端到端测量点**（控制事件与下一块可能错位，需要记录真正应用的块号）
 
 ```mermaid
 sequenceDiagram
@@ -1306,7 +1352,7 @@ sequenceDiagram
 
 <a id="fig-14"></a>
 
-**图 33　上游 `auto` 默认化与单端口扩展回退策略**
+**图 35　上游 `auto` 默认化与单端口扩展回退策略**
 
 ```mermaid
 flowchart LR

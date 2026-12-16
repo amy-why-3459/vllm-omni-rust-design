@@ -1,0 +1,351 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="840" viewBox="0 0 1600 840" role="img" aria-labelledby="title desc">
+<title id="title">全双工语音高并发（C=128 单核）Python 痛点与重构后流水线回放</title>
+<desc id="desc">上半区回放现状 Python 单核在 C=128/192 下的音频重建、重复 JSON 与事件循环饱和掉音痛点，中间总线标注 P0/P1/P2 三段改造切入点，下半区回放 P0 连续流 + 轨道 B PyO3 SIMD 融合后的低占用平稳流水线与单核并发上限跃迁。</desc>
+<defs>
+  <pattern id="hatch-amber" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+    <rect width="8" height="8" fill="#fef0c7"/>
+    <line x1="0" y1="0" x2="0" y2="8" stroke="#e0a42b" stroke-width="3"/>
+  </pattern>
+  <pattern id="hatch-coral" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+    <rect width="8" height="8" fill="#fde2d8"/>
+    <line x1="0" y1="0" x2="0" y2="8" stroke="#d96b43" stroke-width="3"/>
+  </pattern>
+  <pattern id="hatch-slate" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+    <rect width="8" height="8" fill="#64748b"/>
+    <line x1="0" y1="0" x2="0" y2="8" stroke="#475569" stroke-width="3"/>
+  </pattern>
+  <style>
+    text { font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; }
+    .title { font-size: 23px; font-weight: 700; fill: #102438; text-anchor: middle; }
+    .sub { font-size: 13px; fill: #586f84; text-anchor: middle; }
+    .axis-txt { font-size: 11.5px; font-weight: 600; fill: #4c6479; text-anchor: middle; }
+    .domain-hd { font-size: 13px; font-weight: 700; text-anchor: middle; }
+    .domain-sub { font-size: 11px; fill: #4f6478; text-anchor: middle; }
+    .lane-hd { font-size: 12.5px; font-weight: 700; fill: #1c354c; text-anchor: middle; }
+    .lane-sub { font-size: 10.5px; fill: #5f7487; text-anchor: middle; }
+    .blk-w { font-size: 11.5px; font-weight: 700; fill: #ffffff; text-anchor: middle; }
+    .blk-d { font-size: 11px; font-weight: 700; fill: #3b2a14; text-anchor: middle; }
+    .blk-s { font-size: 10.5px; font-weight: 600; fill: #1b364d; text-anchor: middle; }
+    .bus-txt { font-size: 11.5px; font-weight: 700; fill: #1a354d; text-anchor: middle; }
+    .badge-txt { font-size: 11px; font-weight: 700; text-anchor: middle; }
+    .callout { font-size: 11.5px; font-weight: 700; text-anchor: middle; }
+    .leg-txt { font-size: 11.5px; fill: #2c4356; }
+  </style>
+</defs>
+
+<rect width="1600" height="840" fill="#ffffff"/>
+
+<!-- Title -->
+<text class="title" x="800" y="34">全双工语音高并发（C=128 单核 APIServer）Python 痛点与重构后流水线回放</text>
+<text class="sub" x="800" y="55">50 Hz 入站（20 ms 24 kHz PCM16 Base64 → 16 kHz）· 4 Hz 出站（250 ms 48 kB PCM → 64 kB Base64）· 每 4 s Barge-in 打断 · Xeon 8480C 单核实测映射</text>
+
+<!-- Time Axis Coordinates: x=260 (0ms) to x=1560 (500ms), 2.6 px/ms, every 50ms = 130px -->
+<!-- Translucent Vertical Highlight Bands -->
+<!-- Saturation band 1 (150ms..260ms -> x=650..936) -->
+<rect x="650" y="96" width="286" height="648" fill="#fef08a" fill-opacity="0.28"/>
+<!-- Barge-in & recovery band (340ms..430ms -> x=1144..1378) -->
+<rect x="1144" y="96" width="234" height="648" fill="#fed7aa" fill-opacity="0.22"/>
+<!-- Steady green ceiling band (430ms..500ms -> x=1378..1560) -->
+<rect x="1378" y="96" width="182" height="648" fill="#dbeafe" fill-opacity="0.25"/>
+
+<!-- Top Highlight Badges -->
+<rect x="708" y="70" width="170" height="22" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+<text class="badge-txt" x="793" y="85" fill="#92400e">Python 单核 CPU 饱和积压</text>
+
+<rect x="1178" y="70" width="166" height="22" rx="5" fill="#ffedd5" stroke="#ea580c" stroke-width="1.2"/>
+<text class="badge-txt" x="1261" y="85" fill="#9a3412">Barge-in 打断临界校验</text>
+
+<rect x="1386" y="70" width="166" height="22" rx="5" fill="#e0e7ff" stroke="#4f46e5" stroke-width="1.2"/>
+<text class="badge-txt" x="1469" y="85" fill="#3730a3">单核稳态上限 300 路</text>
+
+<!-- Time Axis Header -->
+<text class="axis-txt" x="206" y="109">Time (ms) →</text>
+<g stroke="#e2eaf0" stroke-width="1">
+  <line x1="260" y1="114" x2="1560" y2="114"/>
+  <line x1="260" y1="114" x2="260" y2="744"/>
+  <line x1="390" y1="114" x2="390" y2="744"/>
+  <line x1="520" y1="114" x2="520" y2="744"/>
+  <line x1="650" y1="114" x2="650" y2="744"/>
+  <line x1="780" y1="114" x2="780" y2="744"/>
+  <line x1="910" y1="114" x2="910" y2="744"/>
+  <line x1="1040" y1="114" x2="1040" y2="744"/>
+  <line x1="1170" y1="114" x2="1170" y2="744"/>
+  <line x1="1300" y1="114" x2="1300" y2="744"/>
+  <line x1="1430" y1="114" x2="1430" y2="744"/>
+  <line x1="1560" y1="114" x2="1560" y2="744"/>
+</g>
+<g class="axis-txt">
+  <text x="260" y="109">0ms</text>
+  <text x="390" y="109">50ms</text>
+  <text x="520" y="109">100ms</text>
+  <text x="650" y="109">150ms</text>
+  <text x="780" y="109">200ms</text>
+  <text x="910" y="109">250ms</text>
+  <text x="1040" y="109">300ms</text>
+  <text x="1170" y="109">350ms</text>
+  <text x="1300" y="109">400ms</text>
+  <text x="1430" y="109">450ms</text>
+  <text x="1560" y="109">500ms</text>
+</g>
+
+<!-- Vertical Milestone Dashed Lines (behind bus & callouts) -->
+<line x1="650" y1="96" x2="650" y2="758" stroke="#d97706" stroke-width="1.5" stroke-dasharray="5,4"/>
+<line x1="1144" y1="96" x2="1144" y2="758" stroke="#2563eb" stroke-width="1.5" stroke-dasharray="5,4"/>
+<line x1="1378" y1="96" x2="1378" y2="758" stroke="#0f766e" stroke-width="1.5" stroke-dasharray="5,4"/>
+
+<!-- ==================== TOP DOMAIN: BEFORE (PYTHON PAIN POINTS) ==================== -->
+<rect x="20" y="118" width="1540" height="264" rx="10" fill="none" stroke="#9aa9cf" stroke-width="1.5"/>
+<rect x="20" y="118" width="122" height="264" rx="10" fill="#eef1fb" stroke="#9aa9cf" stroke-width="1.5"/>
+<text class="domain-hd" x="81" y="218" fill="#1e2f59">现状痛点回放</text>
+<text class="domain-hd" x="81" y="238" fill="#b45309">Before · Python</text>
+<text class="domain-sub" x="81" y="264">单核 C=128 负载</text>
+<text class="domain-sub" x="81" y="281">现状 A: C64 即撞墙</text>
+<text class="domain-sub" x="81" y="298">P0 B: C128 吃 85%</text>
+<text class="domain-sub" x="81" y="315">C192 达 97.8% 掉音</text>
+
+<!-- Top Domain Lane Labels (4 lanes x 66px) -->
+<g stroke="#d9e2ec" stroke-width="1">
+  <line x1="142" y1="184" x2="1560" y2="184"/>
+  <line x1="142" y1="250" x2="1560" y2="250"/>
+  <line x1="142" y1="316" x2="1560" y2="316"/>
+  <line x1="260" y1="118" x2="260" y2="382"/>
+</g>
+<text class="lane-hd" x="201" y="148">入站音频处理</text>
+<text class="lane-sub" x="201" y="165">Base64 + FIR 重采样</text>
+
+<text class="lane-hd" x="201" y="214">DuplexJournal</text>
+<text class="lane-sub" x="201" y="231">二次 JSON 序列化</text>
+
+<text class="lane-hd" x="201" y="280">asyncio 主循环</text>
+<text class="lane-sub" x="201" y="297">WS 帧 + 协程调度</text>
+
+<text class="lane-hd" x="201" y="346">客户端出站体感</text>
+<text class="lane-sub" x="201" y="363">音频间隔与打断残留</text>
+
+<!-- Lane 1 (Before): Inbound audio CPU hog (54-55% in B; 100% in A) -->
+<rect x="272" y="132" width="106" height="36" rx="6" fill="url(#hatch-amber)" stroke="#d97706" stroke-width="1.3"/>
+<text class="blk-d" x="325" y="154">A: 重建FIR 250μs</text>
+
+<rect x="394" y="132" width="112" height="36" rx="6" fill="#7c5cbf"/>
+<text class="blk-w" x="450" y="154">B: NumPy流 51μs</text>
+
+<rect x="522" y="132" width="116" height="36" rx="6" fill="url(#hatch-amber)" stroke="#d97706" stroke-width="1.3"/>
+<text class="blk-d" x="580" y="154">每块6次临时对象</text>
+
+<rect x="656" y="132" width="272" height="36" rx="6" fill="#dc4c3e"/>
+<text class="blk-w" x="792" y="154">128路 占单核 55% CPU（4T GIL -30.5%）</text>
+
+<rect x="944" y="132" width="184" height="36" rx="6" fill="#7c5cbf"/>
+<text class="blk-w" x="1036" y="154">B: 54% 音频负载持续挤压</text>
+
+<rect x="1152" y="132" width="214" height="36" rx="6" fill="url(#hatch-amber)" stroke="#d97706" stroke-width="1.3"/>
+<text class="blk-d" x="1259" y="154">Py3.13无audioop G.711再+22%</text>
+
+<rect x="1388" y="132" width="156" height="36" rx="6" fill="#7c5cbf"/>
+<text class="blk-w" x="1466" y="154">A:C64崩 / B:C192崩</text>
+
+<!-- Lane 2 (Before): DuplexJournal double JSON serialization -->
+<rect x="285" y="198" width="142" height="36" rx="6" fill="url(#hatch-coral)" stroke="#c2410c" stroke-width="1.3"/>
+<text class="blk-d" x="356" y="220">json_byte_len 扫64kB</text>
+
+<rect x="444" y="198" width="146" height="36" rx="6" fill="url(#hatch-coral)" stroke="#c2410c" stroke-width="1.3"/>
+<text class="blk-d" x="517" y="220">send_json 再次序列化</text>
+
+<rect x="660" y="198" width="264" height="36" rx="6" fill="url(#hatch-coral)" stroke="#c2410c" stroke-width="1.3"/>
+<text class="blk-d" x="792" y="220">JSON iterencode 占 15.6–22.5% + dict 双拷贝</text>
+
+<rect x="960" y="198" width="166" height="36" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.1"/>
+<text class="blk-s" x="1043" y="220">等待 outbound_lock</text>
+
+<rect x="1154" y="198" width="212" height="36" rx="6" fill="#dc4c3e"/>
+<text class="blk-w" x="1260" y="220">若拆独立代理：跨进程脑裂残留</text>
+
+<rect x="1392" y="198" width="150" height="36" rx="6" fill="url(#hatch-coral)" stroke="#c2410c" stroke-width="1.3"/>
+<text class="blk-d" x="1467" y="220">重放日志积压</text>
+
+<!-- Lane 3 (Before): asyncio single-core event loop lag -->
+<rect x="272" y="264" width="104" height="36" rx="6" fill="#5b7fb3"/>
+<text class="blk-w" x="324" y="286">epoll 正常 1ms</text>
+
+<rect x="394" y="264" width="118" height="36" rx="6" fill="#5b7fb3"/>
+<text class="blk-w" x="453" y="286">WS帧 + 协程切</text>
+
+<rect x="528" y="264" width="110" height="36" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.1"/>
+<text class="blk-s" x="583" y="286">排队上升</text>
+
+<rect x="656" y="264" width="272" height="36" rx="6" fill="url(#hatch-slate)" stroke="#334155" stroke-width="1.3"/>
+<text class="blk-w" x="792" y="286">事件循环饥饿 · lag P99 飙至 81–93 ms</text>
+
+<rect x="944" y="264" width="184" height="36" rx="6" fill="url(#hatch-slate)" stroke="#334155" stroke-width="1.3"/>
+<text class="blk-w" x="1036" y="286">C256 雪崩 lag P99 589ms</text>
+
+<rect x="1152" y="264" width="214" height="36" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.1"/>
+<text class="blk-s" x="1259" y="286">cancel 回调被入站帧延后</text>
+
+<rect x="1388" y="264" width="156" height="36" rx="6" fill="#dc4c3e"/>
+<text class="blk-w" x="1466" y="286">无法借用其他核</text>
+
+<!-- Lane 4 (Before): Client-visible stutter / audio drop -->
+<rect x="272" y="330" width="228" height="36" rx="6" fill="#f97316"/>
+<text class="blk-w" x="386" y="352">Chunk 0 正常到达（250ms 节拍）</text>
+
+<rect x="516" y="330" width="124" height="36" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+<text class="blk-d" x="578" y="352">抖动增大</text>
+
+<rect x="656" y="330" width="272" height="36" rx="6" fill="#dc4c3e"/>
+<text class="blk-w" x="792" y="352">掉音滞后：交付率跌至 79.5%（P99 612ms）</text>
+
+<rect x="944" y="330" width="184" height="36" rx="6" fill="#f97316"/>
+<text class="blk-w" x="1036" y="352">积压旧帧突发到达</text>
+
+<rect x="1152" y="330" width="214" height="36" rx="6" fill="#dc4c3e"/>
+<text class="blk-w" x="1259" y="352">打断响应慢 · 易听见旧音频</text>
+
+<rect x="1388" y="330" width="156" height="36" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.1"/>
+<text class="blk-s" x="1466" y="352">C192+ 不可用</text>
+
+<!-- ==================== MIDDLE BUS: REFACTORING CONTRACT BUS ==================== -->
+<rect x="20" y="396" width="1540" height="44" rx="8" fill="#f1f6fb" stroke="#9db7cf" stroke-width="1.4"/>
+<text class="bus-txt" x="138" y="422">分阶段改造与单主契约总线</text>
+<line x1="252" y1="402" x2="252" y2="434" stroke="#bfd1e2" stroke-width="1.2"/>
+
+<rect x="266" y="404" width="290" height="28" rx="6" fill="#dbeafe" stroke="#60a5fa" stroke-width="1.2"/>
+<text class="bus-txt" x="411" y="422">① P0 Python: 连续流 FIR 缓存 (45→145 路)</text>
+
+<rect x="570" y="404" width="296" height="28" rx="6" fill="#dcfce7" stroke="#34d399" stroke-width="1.2"/>
+<text class="bus-txt" x="718" y="422">② P0 Python: journal 跳过 delta 二次 JSON</text>
+
+<rect x="880" y="404" width="326" height="28" rx="6" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.2"/>
+<text class="bus-txt" x="1043" y="422">③ P1 轨道 B: PyO3+SIMD 融合音频 (145→300 路)</text>
+
+<rect x="1220" y="404" width="328" height="28" rx="6" fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.2"/>
+<text class="bus-txt" x="1384" y="422">④ P2 轨道 A: 上游 #74449 单端口扩展 (&gt;300 路)</text>
+
+<!-- ==================== BOTTOM DOMAIN: AFTER (EXPECTED RESULT) ==================== -->
+<rect x="20" y="454" width="1540" height="264" rx="10" fill="none" stroke="#4ea8c4" stroke-width="1.5"/>
+<rect x="20" y="454" width="122" height="264" rx="10" fill="#dff5fb" stroke="#4ea8c4" stroke-width="1.5"/>
+<text class="domain-hd" x="81" y="552" fill="#0d4a5e">重构后预期回放</text>
+<text class="domain-hd" x="81" y="572" fill="#0f766e">After · 混合双轨</text>
+<text class="domain-sub" x="81" y="598">同 C=128 单核负载</text>
+<text class="domain-sub" x="81" y="615">CPU 85% → 42.7%</text>
+<text class="domain-sub" x="81" y="632">lag P99 仅 1.29ms</text>
+<text class="domain-sub" x="81" y="649">C256 仍 99.9% 交付</text>
+
+<!-- Bottom Domain Lane Dividers -->
+<g stroke="#d5e9f0" stroke-width="1">
+  <line x1="142" y1="520" x2="1560" y2="520"/>
+  <line x1="142" y1="586" x2="1560" y2="586"/>
+  <line x1="142" y1="652" x2="1560" y2="652"/>
+  <line x1="260" y1="454" x2="260" y2="718"/>
+</g>
+<text class="lane-hd" x="201" y="484">轨道 B · 融合音频</text>
+<text class="lane-sub" x="201" y="501">PyO3+SIMD · 放 GIL</text>
+
+<text class="lane-hd" x="201" y="550">同进程单主临界区</text>
+<text class="lane-sub" x="201" y="567">event_guard + journal</text>
+
+<text class="lane-hd" x="201" y="616">asyncio / 轨道 A</text>
+<text class="lane-sub" x="201" y="633">低占用事件循环</text>
+
+<text class="lane-hd" x="201" y="682">客户端出站体感</text>
+<text class="lane-sub" x="201" y="699">齐整 250ms · 零残留</text>
+
+<!-- Lane 1 (After): Slim green PyO3+SIMD bursts (6.2us / 9.0us per 20ms block!) -->
+<g fill="#10b981">
+  <rect x="272" y="468" width="28" height="36" rx="5"/>
+  <rect x="336" y="468" width="28" height="36" rx="5"/>
+  <rect x="400" y="468" width="28" height="36" rx="5"/>
+  <rect x="464" y="468" width="28" height="36" rx="5"/>
+  <rect x="528" y="468" width="28" height="36" rx="5"/>
+  <rect x="592" y="468" width="28" height="36" rx="5"/>
+  <rect x="656" y="468" width="28" height="36" rx="5"/>
+  <rect x="912" y="468" width="28" height="36" rx="5"/>
+  <rect x="976" y="468" width="28" height="36" rx="5"/>
+  <rect x="1040" y="468" width="28" height="36" rx="5"/>
+  <rect x="1104" y="468" width="28" height="36" rx="5"/>
+  <rect x="1168" y="468" width="28" height="36" rx="5"/>
+  <rect x="1232" y="468" width="28" height="36" rx="5"/>
+  <rect x="1296" y="468" width="28" height="36" rx="5"/>
+  <rect x="1360" y="468" width="28" height="36" rx="5"/>
+  <rect x="1424" y="468" width="28" height="36" rx="5"/>
+  <rect x="1488" y="468" width="28" height="36" rx="5"/>
+</g>
+<rect x="698" y="470" width="202" height="32" rx="6" fill="#ecfdf5" stroke="#10b981" stroke-width="1.3"/>
+<text class="blk-s" x="799" y="490" fill="#065f46">6.2–9.0μs/块 · CPU 仅占 10.9%</text>
+
+<!-- Lane 2 (After): Single-owner atomic guard + single JSON encode -->
+<rect x="272" y="534" width="212" height="36" rx="6" fill="#0d9488"/>
+<text class="blk-w" x="378" y="556">单次 JSON 估算 + 写入 journal</text>
+
+<rect x="520" y="534" width="212" height="36" rx="6" fill="#0d9488"/>
+<text class="blk-w" x="626" y="556">event_guard 原子校验后发帧</text>
+
+<rect x="780" y="534" width="212" height="36" rx="6" fill="#0d9488"/>
+<text class="blk-w" x="886" y="556">ACK 水位增量回收日志</text>
+
+<rect x="1152" y="534" width="214" height="36" rx="6" fill="#2563eb"/>
+<text class="blk-w" x="1259" y="556">同进程 invalidate 原子截断</text>
+
+<rect x="1392" y="534" width="150" height="36" rx="6" fill="#0d9488"/>
+<text class="blk-w" x="1467" y="556">新 epoch 立即恢复</text>
+
+<!-- Lane 3 (After): Headroom left in asyncio / Track A -->
+<rect x="272" y="600" width="356" height="36" rx="6" fill="#e0f2fe" stroke="#38bdf8" stroke-width="1.2"/>
+<text class="blk-s" x="450" y="622">C=128 单核 CPU 仅 42.7%（57% 余量）· lag P99 = 1.29ms</text>
+
+<rect x="656" y="600" width="468" height="36" rx="6" fill="#e0f2fe" stroke="#38bdf8" stroke-width="1.2"/>
+<text class="blk-s" x="890" y="622">零饱和积压 · C=256 仍 80.8% CPU / lag P99 7.48ms</text>
+
+<rect x="1152" y="600" width="214" height="36" rx="6" fill="#e0f2fe" stroke="#38bdf8" stroke-width="1.2"/>
+<text class="blk-s" x="1259" y="622">cancel 立即调度无排队</text>
+
+<rect x="1388" y="600" width="156" height="36" rx="6" fill="#4f46e5"/>
+<text class="blk-w" x="1466" y="622">&gt;300路切轨道A</text>
+
+<!-- Lane 4 (After): Smooth 250ms cadence & zero stale audio -->
+<rect x="272" y="666" width="290" height="36" rx="6" fill="#14b8a6"/>
+<text class="blk-w" x="417" y="688">Chunk 0 准点到达（P99 252.1ms · 100% 交付）</text>
+
+<rect x="578" y="666" width="290" height="36" rx="6" fill="#14b8a6"/>
+<text class="blk-w" x="723" y="688">Chunk 1 准点到达（无掉音 · 无滞后）</text>
+
+<rect x="884" y="666" width="250" height="36" rx="6" fill="#14b8a6"/>
+<text class="blk-w" x="1009" y="688">Chunk 2 准点到达</text>
+
+<rect x="1152" y="666" width="214" height="36" rx="6" fill="#10b981"/>
+<text class="blk-w" x="1259" y="688">打断瞬间清空 · 旧音频 0 残留</text>
+
+<rect x="1388" y="666" width="156" height="36" rx="6" fill="#14b8a6"/>
+<text class="blk-w" x="1466" y="688">新回复平滑衔接</text>
+
+<!-- Bottom Milestone Callout Pills -->
+<rect x="430" y="748" width="440" height="28" rx="6" fill="#fffbeb" stroke="#d97706" stroke-width="1.3"/>
+<text class="callout" x="650" y="766" fill="#92400e">现状瓶颈：音频 55% + 双次 JSON 22% 打满单核，P99 飙升至 81–93ms</text>
+
+<rect x="926" y="748" width="386" height="28" rx="6" fill="#eff6ff" stroke="#2563eb" stroke-width="1.3"/>
+<text class="callout" x="1119" y="766" fill="#1e40af">单主原子区：禁止拆独立代理，打断 invalidate 零残留</text>
+
+<rect x="1322" y="748" width="238" height="28" rx="6" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.3"/>
+<text class="callout" x="1441" y="766" fill="#065f46">单核上限：45 → 145 → 300 路</text>
+
+<!-- Legend Row -->
+<g transform="translate(86, 796)">
+  <rect x="0" y="0" width="16" height="14" rx="3" fill="url(#hatch-amber)" stroke="#d97706" stroke-width="1"/>
+  <text class="leg-txt" x="22" y="12">斜纹黄 = Python 逐块重建/临时对象税</text>
+
+  <rect x="262" y="0" width="16" height="14" rx="3" fill="url(#hatch-coral)" stroke="#c2410c" stroke-width="1"/>
+  <text class="leg-txt" x="284" y="12">斜纹橙 = 双次 JSON 序列化开销</text>
+
+  <rect x="492" y="0" width="16" height="14" rx="3" fill="url(#hatch-slate)" stroke="#334155" stroke-width="1"/>
+  <text class="leg-txt" x="514" y="12">斜纹灰 = asyncio 事件循环饥饿</text>
+
+  <rect x="720" y="0" width="16" height="14" rx="3" fill="#dc4c3e"/>
+  <text class="leg-txt" x="742" y="12">红 = 撞墙 / 掉音 / 风险</text>
+
+  <rect x="900" y="0" width="16" height="14" rx="3" fill="#10b981"/>
+  <text class="leg-txt" x="922" y="12">绿 = 轨道 B PyO3+SIMD（6–9μs）</text>
+
+  <rect x="1148" y="0" width="16" height="14" rx="3" fill="#14b8a6"/>
+  <text class="leg-txt" x="1170" y="12">青 = 准点稳态交付（99.9%+）</text>
+</g>
+</svg>
