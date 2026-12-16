@@ -97,7 +97,7 @@ function build(diagrams){
   md.renderer.rules.fence=(tokens,i,options,env,self)=>{
     if(tokens[i].info.trim()!=='mermaid') return baseFence(tokens,i,options,env,self);
     const {id,n,title,desc}=captions[index];
-    const customSvg = {'fig-12':'overall.svg','fig-30':'upstream.svg','fig-31':'problems.svg','fig-34':'replay_duplex.svg','fig-35':'replay_video.svg'}[id];
+    const customSvg = {'fig-12':'overall.svg','fig-30':'upstream.svg','fig-34':'replay_duplex.svg','fig-35':'replay_video.svg'}[id];
     const svg = customSvg ? read(customSvg) : diagrams[index];
     assert.equal(n,++index);
     const [, ,width,height]=svg.match(/viewBox="([-.\d]+ [-.\d]+) ([.\d]+) ([.\d]+)"/);
