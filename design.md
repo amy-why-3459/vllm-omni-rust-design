@@ -720,25 +720,28 @@ xychart-beta
 
 <a id="fig-30"></a>
 
-**图 19　上游 vLLM 的双轨 Rust 模块架构**（绿色实线 = 已合入 `vllm@main` 的 Rust，橙色虚线 = 计划合入 / 进行中的 Rust PR 与 RFC，蓝色 = 保持为 Python；详细模块说明见图下方）
+**图 19　上游 vLLM 双轨 Rust 架构：除 Worker / Model Runner 外趋向全 Rust**（与图 20 严格 1:1 对称：左列 = 轨道 A Rust 前端子进程，右列上方 = 轨道 B Rust EngineCore / Scheduler / KV 内核，右列下方 = 永久保留 Python 的 Worker / Model Runner 与原生设备库；绿色实线 = 已合入 `vllm@main` 的 Rust，橙色虚线 = 进行中的 Rust PR / RFC，蓝色 = 保持 Python / GPU）
 
 ```mermaid
 flowchart TB
-    L["Python 启动与裁决 · auto + --dry-run (#72401/#72769)"] -.-> R["vllm-cmd / vllm-server (已合入 Rust, panic=abort)"]
+    L["Python 薄启动与裁决 · auto + --dry-run (#72401/#72769)"] -.-> R["vllm-cmd / vllm-server (已合入 Rust, panic=abort)"]
     EXT["下游单端口扩展入口 (#74422/#74449, 计划合入 Rust)"] -.-> R
     R --> C["vllm-chat · llm-multimodal + #73214 Provider"]
     C --> T["vllm-text → vllm-llm + #53454 流式会话"]
     T --> Z["vllm-engine-core-client · ZMQ / Msgpack"]
     C -.-> M["vllm-shm-object-storage + vllm-mm-cache (已合入可复用)"]
-    Z <-->|ZMQ 控制帧 + SHM 句柄| E["Python EngineCore / Worker 主体 (保持 Python)"]
-    M -.->|单写多读 POSIX SHM| E
-    E -.-> K["轨道 B · vllm-kv-cache-py / rust_core (#72875/#66862, 计划合入 Rust, unwind)"]
+    Z <-->|ZMQ 控制帧 + SHM 句柄| K["轨道 B · rust_core (#66862) + vllm-kv-cache (#72882) (进行中 Rust, unwind)"]
+    K -->|薄 PyO3 / 指令 + 句柄| E["Python Worker & Model Runner (永久留 Python)"]
+    M <-.->|单写多读 POSIX SHM| E
+    E --> D["原生设备库 · PyTorch / CUDA Graph / Triton / FlashInfer / NCCL·NIXL"]
     classDef rs fill:#e3f6ef,stroke:#168773,color:#0d4b40
     classDef wip fill:#fff4e0,stroke:#d97706,stroke-dasharray:5 3,color:#854607
-    classDef py fill:#e8f3fe,stroke:#3b82c4,color:#15436e
+    classDef py fill:#e8f3fe,stroke:#2563eb,color:#15436e
+    classDef hw fill:#eef2f6,stroke:#64748b,color:#334155
     class R,C,T,Z,M rs
     class EXT,K wip
     class L,E py
+    class D hw
 ```
 
 **图 19 三类模块与状态说明（核自 `vllm-project/vllm@main`，2026-12-16）**：
@@ -746,8 +749,8 @@ flowchart TB
 | 颜色分类 | 模块与 PR / RFC | 职责与对 vLLM-Omni 的复用/协同策略 |
 |---|---|---|
 | **已合入的 Rust（绿 · 实线）** | `vllm-cmd` / `vllm-server`（含 [`#43774`](https://github.com/vllm-project/vllm/pull/43774) `router_extension`）→ `vllm-chat`（`llm-multimodal`）→ `vllm-text` / `vllm-llm` → `vllm-engine-core-client`；以及 [`vllm-shm-object-storage`](https://github.com/vllm-project/vllm/tree/main/rust/src/shm-object-storage)、[`vllm-mm-cache`](https://github.com/vllm-project/vllm/tree/main/rust/src/mm-cache) | 轨道 A 独立子进程（`panic = "abort"`、零 PyO3），遵循 `rust/AGENTS.md` 严格单向分层。Omni 直接对齐/复用 `vllm-shm-object-storage`（单写多读环形 SHM、4B `reader_count`、HMAC 句柄、满池回退内联）与 `vllm-mm-cache`（≤30B 命名兼容 macOS），并在 ZMQ/Msgpack 边界强制字段数校验以防 [`#68343`](https://github.com/vllm-project/vllm/issues/68343)（`NixlStats` 9 vs 7 字段静默丢指标） |
-| **计划合入 / 进行中的 Rust（橙 · 虚线）** | 轨道 A 扩展：[`#74422`](https://github.com/vllm-project/vllm/pull/74422)（`run_with_frontend_extension`）、[`#74449`](https://github.com/vllm-project/vllm/issues/74449)（单端口单二进制 RFC）、[`#73214`](https://github.com/vllm-project/vllm/pull/73214)（`MultimodalProcessorProvider`）、[`#53452`](https://github.com/vllm-project/vllm/issues/53452)（WS `/v1/realtime`）、[`#53454`](https://github.com/vllm-project/vllm/pull/53454)（可恢复流式会话）、[`#69115`](https://github.com/vllm-project/vllm/issues/69115)（STT）；轨道 B 内核：[`#72875`](https://github.com/vllm-project/vllm/issues/72875)/[`#72882`](https://github.com/vllm-project/vllm/pull/72882)（`vllm-kv-cache` + `-py`）、[`#66862`](https://github.com/vllm-project/vllm/pull/66862)（`rust_core`） | 轨道 A 的单端口扩展与 Realtime 接口待定稿后再立项编译组合（避免另起独立代理 `omni-gateway`）；轨道 B 确立了 `panic = "unwind"`、“纯核 + 薄 PyO3”、单主零镜像状态、零 `PyObject` 引用与差分 fuzzing 范式（取代早期 `#40459` 碎片 FFI），Omni 的 `omni-audio-core / -py` 与远期 `WorldKV` 严格沿用该范式 |
-| **保持为 Python（蓝）** | 启动裁决层 `frontend_selection.py`（[`#72769`](https://github.com/vllm-project/vllm/pull/72769) 默认 `auto` / [`#72401`](https://github.com/vllm-project/vllm/pull/72401) / [`#72400`](https://github.com/vllm-project/vllm/pull/72400)）、`EngineCore / Worker` 调度与模型执行主体；以及 Python 侧进行中 SHM 优化（[`#68400`](https://github.com/vllm-project/vllm/pull/68400) `ShmTensorArena`、[`#72064`](https://github.com/vllm-project/vllm/pull/72064) 并行切片 `copy_`、[`#73430`](https://github.com/vllm-project/vllm/pull/73430) 按需 SHM 溢出） | 模型、PyTorch/CUDA Graph/Triton 与主调度长期留在 Python；Omni 升级上游须回归 `auto` 插件自动回退规则，同时直接吸收上游 Python SHM 实战教训——避开 `#68400` 固定大槽高回退（67–72% 回退、端到端仅 +0.8%），落地 `#72064` 并发拷贝（本轮 400 MiB 已复现 17.7×）与 `#73430` 按需溢出 |
+| **计划合入 / 进行中的 Rust（橙 · 虚线）** | 轨道 A 扩展：[`#74422`](https://github.com/vllm-project/vllm/pull/74422)（`run_with_frontend_extension`）、[`#74449`](https://github.com/vllm-project/vllm/issues/74449)（单端口单二进制 RFC）、[`#73214`](https://github.com/vllm-project/vllm/pull/73214)（`MultimodalProcessorProvider`）、[`#53452`](https://github.com/vllm-project/vllm/issues/53452)（WS `/v1/realtime`）、[`#53454`](https://github.com/vllm-project/vllm/pull/53454)（可恢复流式会话）、[`#69115`](https://github.com/vllm-project/vllm/issues/69115)（STT）；轨道 B 内核：[`#66862`](https://github.com/vllm-project/vllm/pull/66862)（`rust_core` EngineCore & Scheduler）、[`#72875`](https://github.com/vllm-project/vllm/issues/72875)/[`#72882`](https://github.com/vllm-project/vllm/pull/72882)（`vllm-kv-cache` + `-py`） | 轨道 A 的单端口扩展与 Realtime 接口待定稿后由 `vllm-omni-rs` 直接编译组合（不另起独立代理 `omni-gateway`）；轨道 B 确立了 `panic = "unwind"`、“纯核 + 薄 PyO3”、单主零镜像状态、零 `PyObject` 引用与差分 fuzzing 范式（取代早期 `#40459` 碎片 FFI），Omni 直接复用其 AR Scheduler / KV 底座，并沿用同一范式建设 `omni-diffusion-scheduler`、`omni-worldkv` 与 `omni-audio` |
+| **保持为 Python / GPU（蓝 / 灰）** | 薄启动裁决层 `frontend_selection.py`（[`#72769`](https://github.com/vllm-project/vllm/pull/72769) 默认 `auto` / [`#72401`](https://github.com/vllm-project/vllm/pull/72401) / [`#72400`](https://github.com/vllm-project/vllm/pull/72400)）、**`Python Worker & Model Runner`**（位于后端最底层，驱动 PyTorch / CUDA Graph / Triton / FlashInfer / NCCL·NIXL）；以及过渡期 Python 侧 SHM 优化 PR（[`#68400`](https://github.com/vllm-project/vllm/pull/68400) `ShmTensorArena`、[`#72064`](https://github.com/vllm-project/vllm/pull/72064) 并行切片 `copy_`、[`#73430`](https://github.com/vllm-project/vllm/pull/73430) 按需 SHM 溢出） | 上游终态下 `Worker & Model Runner` 与设备算子永久留在 Python / GPU，控制面逐步由上方轨道 B Rust 接管；Omni 同步遵守该边界，并直接吸收上游 SHM 实战教训——避开 `#68400` 固定大槽高回退（67–72% 回退、端到端仅 +0.8%），复用 `#72064` 并发拷贝与 `#73430` 按需溢出策略 |
 
 vLLM-Omni 与上游最核心的架构差异不是“需要一套不同的 HTTP 服务器”，而是**后端是 Multi-Stage DAG（如 Thinker → Talker → Code2Wav，或 AR/DiT → VAE）加上跨阶段大媒体载荷流水线**。因此前端入口应通过 `#74449` 单端口挂载并与上游合并，把独有投入集中在多阶段编排、跨跳 SHM 透传与实测确认的纯 CPU 多模态热点上。
 
