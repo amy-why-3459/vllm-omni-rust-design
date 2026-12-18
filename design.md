@@ -791,7 +791,7 @@ sequenceDiagram
 
 <a id="fig-36"></a>
 
-**图 14　重构后后端 Stage 控制进程与 Worker 执行进程的清晰物理分层**（单卡可共进程，多卡 TP/SP/CFG 必然分属独立子进程）
+**图 14　4.3 后端进程内部架构：Stage 控制进程 + Worker 执行进程与视频硬件分流**（绿 = 公开钩子复用上游 `vllm`，橙 = `vllm-omni` 新建 Rust 核，蓝 = 保留 Python 壳/策略/模型，灰 = 永久原生设备生态，红虚线 = 独立软编隔离；独立高清 SVG 渲染）
 
 ```mermaid
 flowchart TB
@@ -852,7 +852,7 @@ Worker GPU .contiguous() 写 1 次 SHM (≤32MiB 固定环槽 / >32MiB 按需 SH
 
 <a id="fig-15"></a>
 
-**图 15　重构后跨两跳句柄透传与双向共享内存（Egress 路径示意）**（Stage 进程纯透传 96B 提货单，零像素拷贝；单通道复用 ZMQ，零 `eventfd`，SHM 名 ≤ 30B 兼容 macOS）
+**图 15　4.4 跨进程双向共享内存与线协议重构：4 次拷贝（上） → 1 次写入 + 96B 透传（下）**（绿 = 直接复用上游 `vllm`，橙 = `vllm-omni` 新建补齐 Egress 读端与防泄漏治理，蓝 = P0 优先改造代码；独立高清 SVG 渲染）
 
 ```mermaid
 flowchart TB

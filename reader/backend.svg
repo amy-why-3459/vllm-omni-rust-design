@@ -1,0 +1,219 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="752" viewBox="0 0 1280 752" role="img" aria-labelledby="title desc">
+<title id="title">4.3 后端进程内部架构：Stage 控制进程 + Worker 执行进程与视频硬件分流</title>
+<desc id="desc">后端物理分层架构图：左侧 Stage 控制进程采用 Python 壳 + Rust 核（公开钩子复用上游 AR/KV，新建 Diffusion 通用调度与 WorldKV，算法策略留 Python），中间 Worker 执行进程永久保留 538k 行 Python 模型并挂载薄 Rust 连接器写端与原生设备库，右侧按 GPU 是否有 NVENC 硬件引擎清晰分流视频编码，底部汇总 3 条核心路径。</desc>
+<defs>
+  <marker id="arr-vllm" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse">
+    <path fill="#168773" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <marker id="arr-ffi" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse">
+    <path fill="#7c3aed" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <marker id="arr-ipc" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse">
+    <path fill="#2563eb" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <marker id="arr-shm" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse">
+    <path fill="#0f766e" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <marker id="arr-red" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse">
+    <path fill="#dc2626" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <marker id="arr-nat" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+    <path fill="#475569" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <style>
+    text { font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; }
+    .title { font-size: 20px; font-weight: 700; fill: #10263b; text-anchor: middle; }
+    .sub { font-size: 12px; fill: #587084; text-anchor: middle; }
+    .col-hd { font-size: 13.4px; font-weight: 700; fill: #15436e; }
+    .col-tag { font-size: 10.6px; font-weight: 600; fill: #2563eb; text-anchor: end; }
+    .hd-rs { font-size: 12.2px; font-weight: 700; fill: #0d4b40; text-anchor: middle; }
+    .sub-rs { font-size: 10.2px; fill: #25685b; text-anchor: middle; }
+    .hd-omni { font-size: 12.2px; font-weight: 700; fill: #854607; text-anchor: middle; }
+    .sub-omni { font-size: 10.2px; fill: #9c5b14; text-anchor: middle; }
+    .hd-py { font-size: 12.4px; font-weight: 700; fill: #15436e; text-anchor: middle; }
+    .sub-py { font-size: 10.2px; fill: #35638d; text-anchor: middle; }
+    .hd-hw { font-size: 12px; font-weight: 700; fill: #334155; text-anchor: middle; }
+    .sub-hw { font-size: 10px; fill: #475569; text-anchor: middle; }
+    .hd-c { font-size: 11.8px; font-weight: 700; fill: #991b1b; text-anchor: middle; }
+    .sub-c { font-size: 10px; fill: #9f2d2d; text-anchor: middle; }
+    .edge-tx { font-size: 9.8px; font-weight: 700; text-anchor: middle; }
+    .flow-hd { font-size: 11.2px; font-weight: 700; text-anchor: middle; }
+    .flow-tx { font-size: 10.8px; fill: #243b50; }
+    .leg-tx { font-size: 11.2px; font-weight: 600; fill: #243b50; }
+  </style>
+</defs>
+
+<rect width="1280" height="752" rx="14" fill="#ffffff"/>
+
+<!-- Title -->
+<text class="title" x="640" y="31">4.3 后端进程内部架构：Stage 控制进程 + Worker 执行进程与视频硬件分流</text>
+<text class="sub" x="640" y="51">绿 = 公开钩子复用上游 vllm · 橙 = vllm-omni 新建 Rust 核 · 蓝 = 保留 Python 壳/模型 · 灰 = 永久原生设备生态 · 红虚线 = 独立软编隔离</text>
+
+<!-- ==================== LEFT INPUT: FROM FRONTEND ==================== -->
+<rect x="20" y="114" width="136" height="106" rx="10" fill="#e3f6ef" stroke="#168773" stroke-width="1.6"/>
+<text class="hd-rs" x="88" y="142">来自前端</text>
+<text class="sub-rs" x="88" y="162">vllm-omni-rs</text>
+<text class="sub-rs" x="88" y="181">ZMQ 控制帧</text>
+<text class="sub-rs" x="88" y="199">+ 96B SHM 句柄</text>
+
+<rect x="20" y="346" width="136" height="100" rx="10" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="5,3"/>
+<text class="hd-hw" x="88" y="372">为什么留 Python 壳</text>
+<text class="sub-hw" x="88" y="391">① 单卡 UniProc 共进程</text>
+<text class="sub-hw" x="88" y="408">② 对齐上游多卡执行器</text>
+<text class="sub-hw" x="88" y="425">③ 算法策略纯 Py 迭代</text>
+<text class="sub-hw" x="88" y="441">④ 每步仅 1 次批级调用</text>
+
+<!-- ==================== STAGE CONTROL PROCESS ==================== -->
+<rect x="192" y="70" width="388" height="446" rx="14" fill="#f6faff" stroke="#2563eb" stroke-width="1.9"/>
+<text class="col-hd" x="208" y="95">1. Stage 控制进程</text>
+<text class="col-tag" x="564" y="95">Python 壳 + Rust 核 · 无 GPU</text>
+
+<!-- Stage Python Shell -->
+<rect x="208" y="112" width="356" height="94" rx="9" fill="#e8f3fe" stroke="#2563eb" stroke-width="1.5"/>
+<text class="hd-py" x="386" y="134">[保留 Python] Stage / MultiprocExecutor 外壳</text>
+<text class="sub-py" x="386" y="154">单卡 UniProc 同进程直调 · 多卡广播 BatchPlan</text>
+<text class="sub-py" x="386" y="173">高频演进算法策略永久留 Python 策略钩子：</text>
+<text class="sub-py" x="386" y="192" style="font-weight:600">Cache-DiT · TeaCache · MagCache · SeaCache</text>
+
+<!-- PyO3 Boundary in Stage -->
+<path d="M386 208 V252" stroke="#7c3aed" stroke-width="2.3" fill="none" marker-start="url(#arr-ffi)" marker-end="url(#arr-ffi)"/>
+<rect x="236" y="218" width="300" height="22" rx="5" fill="#f5f3ff" stroke="#a78bfa" stroke-width="1.2"/>
+<text class="edge-tx" x="386" y="233" fill="#6d28d9">交界 ② · 批级 PyO3 / 公开钩子 (unwind · 每步 1 次)</text>
+
+<!-- Stage Rust Kernel 1: AR (Upstream Reused) -->
+<rect x="208" y="254" width="356" height="76" rx="9" fill="#dff5ec" stroke="#168773" stroke-width="1.6"/>
+<text class="hd-rs" x="386" y="276">[复用上游] AR 调度 + 离散 KV（#66862 / #72882）</text>
+<text class="sub-rs" x="386" y="296">清 fast_allocate patch → 薄 omni-ar-adapter 公开钩子</text>
+<text class="sub-rs" x="386" y="315">提速 5.2–44.3× · 绝不在 omni-native.so 静态双链上游核</text>
+
+<!-- Stage Rust Kernel 2: Diffusion Scheduler (Omni New) -->
+<rect x="208" y="340" width="356" height="74" rx="9" fill="#fff4e0" stroke="#d97706" stroke-width="1.6"/>
+<text class="hd-omni" x="386" y="362">[Omni 新建] omni-diffusion-scheduler（稳定通用核）</text>
+<text class="sub-omni" x="386" y="382">Stepwise 热会话槽 · Tick/离线微批 · CFG/SP 分片</text>
+<text class="sub-omni" x="386" y="401">透传 96B 媒体句柄（跳过 unpack 零像素拷贝）</text>
+
+<!-- Stage Rust Kernel 3: WorldKV (Omni New) -->
+<rect x="208" y="424" width="356" height="76" rx="9" fill="#fff4e0" stroke="#d97706" stroke-width="1.6"/>
+<text class="hd-omni" x="386" y="446">[Omni 新建] omni-worldkv（连续位姿记忆核）</text>
+<text class="sub-omni" x="386" y="466">6-DoF 相机位姿近邻检索 · 滑动窗口淘汰 · Rewind</text>
+<text class="sub-omni" x="386" y="485">淘汰槽挂延迟队列，等 Worker 回传水位安全释放</text>
+
+<!-- ==================== WORKER EXECUTION PROCESS ==================== -->
+<rect x="656" y="70" width="350" height="446" rx="14" fill="#f0f7ff" stroke="#2563eb" stroke-width="1.9"/>
+<text class="col-hd" x="672" y="95">2. Worker 执行进程</text>
+<text class="col-tag" x="990" y="95">单/多卡 · 模型永久留 Python</text>
+
+<!-- Worker Python Model Runner -->
+<rect x="672" y="112" width="318" height="106" rx="9" fill="#e8f3fe" stroke="#2563eb" stroke-width="1.5"/>
+<text class="hd-py" x="831" y="134">[永久留 Python] Worker &amp; Model Runner</text>
+<text class="sub-py" x="831" y="153">538k 行 PyTorch 模型前向（与上游 #61024 一致）</text>
+<text class="sub-py" x="831" y="171">GPU 补 .contiguous() / 离线帧直接量化 uint8</text>
+<text class="sub-py" x="831" y="189">无硬编卡 GPU 转 YUV420p（立砍 50% 带宽）</text>
+<text class="sub-py" x="831" y="207" style="font-weight:600">计算完成捎带 completed_step_watermark: u64</text>
+
+<!-- PyO3 Boundary in Worker -->
+<path d="M831 220 V260" stroke="#7c3aed" stroke-width="2.3" fill="none" marker-start="url(#arr-ffi)" marker-end="url(#arr-ffi)"/>
+<rect x="698" y="228" width="266" height="22" rx="5" fill="#f5f3ff" stroke="#a78bfa" stroke-width="1.2"/>
+<text class="edge-tx" x="831" y="243" fill="#6d28d9">交界 ② · 同进程 PyO3 (unwind)：SHM/RDMA 票据</text>
+
+<!-- Worker Rust Connector -->
+<rect x="672" y="262" width="318" height="86" rx="9" fill="#fff4e0" stroke="#d97706" stroke-width="1.6"/>
+<text class="hd-omni" x="831" y="284">[Omni 新建] omni-stage-connector（写端）</text>
+<text class="sub-omni" x="831" y="303">同机：写 1 次 Egress SHM 签发 96B 句柄</text>
+<text class="sub-omni" x="831" y="321">跨机：RdmaTransferLease + AckRelease 租约</text>
+<text class="sub-omni" x="831" y="339">Stage 间大张量 P2P 直传，绝不绕回前端</text>
+
+<!-- Native Library Boundary -->
+<path d="M831 350 V384" stroke="#475569" stroke-width="2" fill="none" marker-end="url(#arr-nat)"/>
+<rect x="726" y="356" width="210" height="20" rx="4" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+<text class="edge-tx" x="831" y="370" fill="#475569">交界 ③ · 永久原生设备库调用</text>
+
+<!-- Worker Native Ecosystem -->
+<rect x="672" y="386" width="318" height="114" rx="9" fill="#eef2f6" stroke="#64748b" stroke-width="1.5"/>
+<text class="hd-hw" x="831" y="408">[永久原生] C++ / CUDA 设备生态（绝不重写）</text>
+<text class="sub-hw" x="831" y="427">PyTorch · CUDA Graph · Triton · FlashAttention</text>
+<text class="sub-hw" x="831" y="446">冷启动权重校验：P0 10 行 Python 线程池</text>
+<text class="sub-hw" x="831" y="464" style="font-weight:600">调 OpenSSL SHA-NI 跑满 8.43 GB/s（不迁 Rust）</text>
+<text class="sub-hw" x="831" y="484">跨机传输引擎：NCCL / NIXL / Mooncake / RDMA</text>
+
+<!-- ==================== RIGHT COLUMN: VIDEO ENCODE HARDWARE SPLIT ==================== -->
+<rect x="1044" y="70" width="214" height="446" rx="14" fill="#fafbfc" stroke="#cbd5e1" stroke-width="1.5"/>
+<text class="hd-hw" x="1151" y="95" style="font-size:12.4px;fill:#10263b">3. 视频输出 · 按硬件分流</text>
+
+<!-- Route 1: With NVENC -->
+<rect x="1056" y="112" width="190" height="118" rx="9" fill="#dff5ec" stroke="#168773" stroke-width="1.5"/>
+<text class="hd-rs" x="1151" y="133" style="font-size:11.6px">路线 ① · 有 NVENC 卡</text>
+<text class="sub-rs" x="1151" y="151">L4 / L20 / L20X / L40S / RTX</text>
+<text class="sub-rs" x="1151" y="170">显存直编 RGB→NV12+NVENC</text>
+<text class="sub-rs" x="1151" y="189">仅传百 KB H.264 NAL 到前端</text>
+<text class="sub-rs" x="1151" y="209" style="font-weight:600">消灭 13.7 MiB D2H 与软编</text>
+
+<!-- Route 2: No NVENC -->
+<rect x="1056" y="244" width="190" height="136" rx="9" fill="#fef2f2" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="5,3"/>
+<text class="hd-c" x="1151" y="265" style="font-size:11.6px">路线 ② · 无 NVENC 主力卡</text>
+<text class="sub-c" x="1151" y="283">A100 / H100 / H200 / B200</text>
+<text class="sub-c" x="1151" y="302">GPU 先转 YUV420p (6.86M)</text>
+<text class="sub-c" x="1151" y="321">96B 句柄交独立软编子进程池</text>
+<text class="sub-c" x="1151" y="340">libx264 slice-threads 出 NAL</text>
+<text class="sub-c" x="1151" y="360" style="font-weight:600">崩溃隔离 · 保护 abort 前端</text>
+
+<!-- Route 3: Offline Float Video -->
+<rect x="1056" y="394" width="190" height="106" rx="9" fill="#e8f3fe" stroke="#2563eb" stroke-width="1.5"/>
+<text class="hd-py" x="1151" y="415" style="font-size:11.6px">路线 ③ · 离线浮点帧视频</text>
+<text class="sub-py" x="1151" y="433">Wan / Flux 百帧批量生成</text>
+<text class="sub-py" x="1151" y="452">Worker GPU 直接量化 uint8</text>
+<text class="sub-py" x="1151" y="471">按需 SHM + 8T torch.copy_</text>
+<text class="sub-py" x="1151" y="490" style="font-weight:600">砍 75% PCIe（854→214M）</text>
+
+<!-- ==================== HORIZONTAL BRIDGES ==================== -->
+<!-- Frontend <-> Stage -->
+<path d="M158 162 H190" stroke="#2563eb" stroke-width="2.2" fill="none" marker-start="url(#arr-ipc)" marker-end="url(#arr-ipc)"/>
+
+<!-- Stage <-> Worker -->
+<path d="M582 160 H654" stroke="#2563eb" stroke-width="2.3" fill="none" marker-start="url(#arr-ipc)" marker-end="url(#arr-ipc)"/>
+<rect x="586" y="122" width="64" height="34" rx="5" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/>
+<text class="edge-tx" x="618" y="137" fill="#1d4ed8">Py IPC</text>
+<text class="edge-tx" x="618" y="151" fill="#1d4ed8" style="font-weight:500">Plan↔水位</text>
+
+<!-- Worker -> Video Routes -->
+<path d="M1008 168 H1054" stroke="#168773" stroke-width="2.1" fill="none" marker-end="url(#arr-vllm)"/>
+<path d="M1008 308 H1054" stroke="#dc2626" stroke-width="2.1" stroke-dasharray="5,3" fill="none" marker-end="url(#arr-red)"/>
+<path d="M1008 446 H1054" stroke="#0f766e" stroke-width="2.1" stroke-dasharray="6,3" fill="none" marker-end="url(#arr-shm)"/>
+
+<!-- ==================== BOTTOM 3-FLOW SUMMARY CARD ==================== -->
+<rect x="20" y="534" width="1238" height="136" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.3"/>
+<text class="hd-hw" x="36" y="558" style="text-anchor:start;font-size:12.6px;fill:#10263b">后端重构后 3 类核心路径端到端流向（对照上方 Stage → Worker → 硬件分流）</text>
+
+<!-- Path 1 -->
+<rect x="36" y="570" width="136" height="24" rx="12" fill="#dff5ec" stroke="#168773" stroke-width="1.1"/>
+<text class="flow-hd" x="104" y="586" fill="#0d4b40">路径 ① AR 推理</text>
+<text class="flow-tx" x="184" y="586">Stage 借薄 omni-ar-adapter 公开钩子复用上游 #66862/#72882 → 批级 BatchPlan 下发 Worker → Python 模型前向（清 monkey-patch，不双链 .so）</text>
+
+<!-- Path 2 -->
+<rect x="36" y="602" width="136" height="24" rx="12" fill="#fff4e0" stroke="#d97706" stroke-width="1.1"/>
+<text class="flow-hd" x="104" y="618" fill="#854607">路径 ② 世界模型</text>
+<text class="flow-tx" x="184" y="618">omni-diffusion-scheduler + WorldKV 出 BatchPlan（Cache-DiT 策略留 Py）→ Worker 推理 + 按卡硬编/转 YUV → 回传 96B 句柄 + 完成水位释放旧槽</text>
+
+<!-- Path 3 -->
+<rect x="36" y="634" width="136" height="24" rx="12" fill="#e8f3fe" stroke="#2563eb" stroke-width="1.1"/>
+<text class="flow-hd" x="104" y="650" fill="#15436e">路径 ③ 离线大载荷</text>
+<text class="flow-tx" x="184" y="650">Worker GPU 直接量化 uint8（砍 75% PCIe）→ omni-stage-connector 走按需 SHM + 8T torch.copy_ 或跨机 RDMA 显式租约直传，权重校验留 Py 线程池</text>
+
+<!-- ==================== LEGEND BAR ==================== -->
+<rect x="20" y="686" width="1238" height="44" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+
+<rect x="38" y="700" width="18" height="15" rx="3" fill="#dff5ec" stroke="#168773" stroke-width="1.4"/>
+<text class="leg-tx" x="64" y="712" fill="#0d4b40">公开钩子复用上游 vllm</text>
+
+<rect x="242" y="700" width="18" height="15" rx="3" fill="#fff4e0" stroke="#d97706" stroke-width="1.4"/>
+<text class="leg-tx" x="268" y="712" fill="#854607">vllm-omni 新建 Rust 核</text>
+
+<rect x="458" y="700" width="18" height="15" rx="3" fill="#e8f3fe" stroke="#2563eb" stroke-width="1.4"/>
+<text class="leg-tx" x="484" y="712" fill="#15436e">保留 Python（外壳/策略/模型）</text>
+
+<rect x="708" y="700" width="18" height="15" rx="3" fill="#eef2f6" stroke="#64748b" stroke-width="1.4"/>
+<text class="leg-tx" x="734" y="712" fill="#334155">永久原生设备生态</text>
+
+<rect x="896" y="700" width="18" height="15" rx="3" fill="#fef2f2" stroke="#dc2626" stroke-width="1.4" stroke-dasharray="4,2"/>
+<text class="leg-tx" x="922" y="712" fill="#991b1b">独立软编故障隔离池</text>
+</svg>
