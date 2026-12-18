@@ -11,8 +11,8 @@ const template = read('template.html');
 const number = n => String(n).padStart(2, '0');
 const esc = md.utils.escapeHtml;
 const alias = {background:'summary',workloads:'workloads-1',upstream:'architecture-4',risks:'release-3'};
-const views = [['fig-12','Omni 全景'],['fig-30','上游 vLLM'],['fig-37','跨语言交互'],['fig-39','前端架构'],['fig-36','后端架构'],['fig-15','共享内存'],['fig-34','全双工回放'],['fig-35','视频两跳回放'],['fig-21','全双工路径']];
-const quick = '<div class="quickstart"><a href="#overall">查看架构全景 →</a><a href="#python-pain">Python 痛点</a><a href="#why-rust">为什么选 Rust</a><a href="#fig-34">全双工回放</a><a href="#fig-35">视频两跳回放</a><a href="#measurements">CPU 实测</a></div>';
+const views = [['fig-12','Omni 全景'],['fig-30','上游 vLLM'],['fig-37','跨语言交互'],['fig-39','前端架构'],['fig-36','后端架构'],['fig-15','共享内存'],['fig-34','全双工回放'],['fig-21','全双工路径']];
+const quick = '<div class="quickstart"><a href="#overall">查看架构全景 →</a><a href="#motivation">Rust 必要性边界</a><a href="#python-pain">CPython 硬墙</a><a href="#why-rust">为什么选 Rust</a><a href="#fig-34">全双工回放</a><a href="#measurements">音频与 GIL 实测</a></div>';
 const atlas = '<section id="overall" aria-label="架构全景"><div class="atlas" role="group" aria-label="架构图切换"><strong>架构全景</strong>' +
   views.map(([id,label],i)=>'<button type="button" data-view="'+id+'" aria-pressed="'+(i===0)+'">'+label+'</button>').join('')+'</div>';
 
@@ -72,13 +72,14 @@ function build(diagrams){
   let body = source.replace(/^\*\*阅读入口\*\*.+$/m,'').replace(/<a id="overall"><\/a>\n\n/,'');
   body = body.replace(/^<a id="([^"]+)"><\/a>\n\n(#{2,4}) (.+)$/gm,(_,id,h,title)=>{
     const parts=title.match(/^(\d+(?:\.\d+)*|附录)\.?\s+(.+)/);
-    if(h.length===2 || ['motivation','python-pain','why-rust','paths','measurements','shm-results','offline-results','principles','upstream-model','architecture-1','cross-lang','decision','architecture-3','services','services-5','transport','release-1','release-2','upstream','delivery-1','delivery-2'].includes(id)){
+    if(h.length===2 || ['motivation','python-pain','why-rust','paths','measurements','duplex-saturation','upstream-model','architecture-1','cross-lang','decision','architecture-3','services','services-5','transport','release-1','release-2','upstream','delivery-1','delivery-2'].includes(id)){
       const sign=h.length===2 ? (parts[1]==='附录'?'附':number(parts[1])) : (h.length===4?'·':parts[1]);
       const short={architecture:'总体目标架构与决策',modules:'核心模块详细设计',
         release:'构建、裁决与上游治理',delivery:'路线图与评测口径',risks:'工程风险与验收门禁',
-        motivation:'三类场景与 Python 痛点','python-pain':'Python 运行时五大痛点',
-        paths:'三类场景瓶颈与实测',measurements:'实测 · 全双工语音与音频',
-        'shm-results':'实测 · 实时世界模型两跳','offline-results':'实测 · 离线 Diffusion',
+        motivation:'Rust 必要性边界与 P0 剥离','python-pain':'CPython 三大运行时硬墙',
+        'why-rust':'为什么选择双轨 Rust',
+        paths:'必须引入 Rust 的实测',measurements:'实测 · 音频融合与 GIL',
+        'duplex-saturation':'实测 · 全双工单核摸顶',
         'upstream-model':'上游 vLLM 双轨基线','architecture-1':'Omni 终极目标全景',
         'cross-lang':'重构对比与 3 类边界',decision:'模块决策总表（SSOT）','architecture-3':'三层源码布局',
         services:'前端重构：音频与编排','services-5':'后端重构：调度与编码',transport:'传输重构：SHM 与协议',
@@ -99,7 +100,7 @@ function build(diagrams){
   md.renderer.rules.fence=(tokens,i,options,env,self)=>{
     if(tokens[i].info.trim()!=='mermaid') return baseFence(tokens,i,options,env,self);
     const {id,n,title,desc}=captions[index];
-    const customSvg = {'fig-12':'overall.svg','fig-30':'upstream.svg','fig-34':'replay_duplex.svg','fig-35':'replay_video.svg','fig-36':'backend.svg','fig-37':'cross_lang.svg','fig-39':'frontend.svg','fig-15':'transport.svg','fig-24':'build_tracks.svg','fig-25':'canary_rollback.svg','fig-26':'roadmap.svg','fig-27':'world_measure.svg','fig-14':'upstream_fallback.svg'}[id];
+    const customSvg = {'fig-12':'overall.svg','fig-30':'upstream.svg','fig-34':'replay_duplex.svg','fig-36':'backend.svg','fig-37':'cross_lang.svg','fig-39':'frontend.svg','fig-15':'transport.svg','fig-24':'build_tracks.svg','fig-25':'canary_rollback.svg','fig-26':'roadmap.svg','fig-27':'world_measure.svg','fig-14':'upstream_fallback.svg'}[id];
     const svg = customSvg ? read(customSvg) : diagrams[index];
     assert.equal(n,++index);
     const [, ,width,height]=svg.match(/viewBox="([-.\d]+ [-.\d]+) ([.\d]+) ([.\d]+)"/);
