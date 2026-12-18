@@ -1,7 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="620" viewBox="0 0 1280 620" role="img" aria-labelledby="title desc">
-<title id="title">全系统 3 类核心进程与 3 类跨语言边界全景图</title>
-<desc id="desc">极简左中右三进程视图：1. 纯 Rust 前端进程（进程内零 FFI），2. Stage 控制进程（Python Executor 经 PyO3 调 Rust 调度/KV 核），3. Worker 执行进程（Python 模型层经 PyO3 调 Rust 连接器写端并调用 PyTorch/CUDA/NVENC/RDMA 原生库）。底部列出两个按需启用的外围隔离进程与 Stage 间 P2P 直连。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="768" viewBox="0 0 1280 768" role="img" aria-labelledby="title desc">
+<title id="title">全系统重构对比：旧结构痛点 → 新 3 类进程与 3 类跨语言交界</title>
+<desc id="desc">上下对照架构图：上方展示旧结构（全 Python 单核混跑、Stage 强制拆包重传、双轨 SHM 4 次拷贝），下方展示重构目标（1. 纯 Rust 前端进程，2. Stage 控制进程 Python 壳+Rust 核，3. Worker 执行进程 Python 模型+薄 Rust 写端+原生设备库）以及 3 类跨语言边界与可选辅助进程。</desc>
 <defs>
+  <marker id="arr-old" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse">
+    <path fill="#dc2626" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
   <marker id="arr-ffi" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse">
     <path fill="#7c3aed" d="M0 0L7 3.5L0 7Z"/>
   </marker>
@@ -16,8 +19,13 @@
   </marker>
   <style>
     text { font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; }
-    .title { font-size: 20.5px; font-weight: 700; fill: #10263b; text-anchor: middle; }
+    .title { font-size: 20px; font-weight: 700; fill: #10263b; text-anchor: middle; }
     .sub { font-size: 12.2px; fill: #587084; text-anchor: middle; }
+    .band-old { font-size: 12px; font-weight: 700; fill: #991b1b; }
+    .band-new { font-size: 12.2px; font-weight: 700; fill: #0d4b40; text-anchor: middle; }
+    .old-hd { font-size: 12.4px; font-weight: 700; fill: #991b1b; text-anchor: middle; }
+    .old-sub { font-size: 10.4px; fill: #7f1d1d; text-anchor: middle; }
+    .old-edge { font-size: 10px; font-weight: 700; fill: #b91c1c; text-anchor: middle; }
     .col-num { font-size: 13.5px; font-weight: 700; }
     .col-tag { font-size: 10.8px; font-weight: 600; text-anchor: end; }
     .hd-rs { font-size: 13px; font-weight: 700; fill: #0d4b40; text-anchor: middle; }
@@ -39,131 +47,167 @@
   </style>
 </defs>
 
-<rect width="1280" height="620" rx="14" fill="#ffffff"/>
+<rect width="1280" height="768" rx="14" fill="#ffffff"/>
 
 <!-- Title -->
-<text class="title" x="640" y="33">全系统 3 类核心进程与 3 类跨语言交界（顺着一条请求从左到右读）</text>
-<text class="sub" x="640" y="54">记住 3 类进程 + 3 种边界，就能掌握全系统：蓝 = 跨进程消息 · 紫 = 同进程 PyO3 · 灰 = 原生设备库 · 绿虚线 = 共享内存零拷贝</text>
+<text class="title" x="640" y="31">全系统重构对比：旧结构（上） → 新 3 类进程与 3 类跨语言交界（下）</text>
+<text class="sub" x="640" y="51">上排标红为现状核心痛点；下排按列一一对应重构目标（蓝 = 跨进程消息 · 紫 = 同进程 PyO3 · 灰 = 原生设备库 · 绿虚线 = 零拷贝 SHM / RDMA）</text>
+
+<!-- ==================== TOP STRIP: BEFORE (OLD ARCHITECTURE) ==================== -->
+<rect x="20" y="66" width="1240" height="106" rx="12" fill="#fff5f5" stroke="#fca5a5" stroke-width="1.4" stroke-dasharray="6,4"/>
+<text class="band-old" x="36" y="86">重构前 · 全 Python 紧耦合链路（前端单核撞墙 · Stage 强制拆包重传 · 双轨 SHM 4 次拷贝）</text>
+
+<!-- Old Col 1 -->
+<rect x="34" y="96" width="324" height="64" rx="8" fill="#ffffff" stroke="#f87171" stroke-width="1.3"/>
+<text class="old-hd" x="196" y="117">旧前端：单核 Python FastAPI / WS 混跑</text>
+<text class="old-sub" x="196" y="135">路由 + 逐块音频 + 二次 JSON journal + 软编</text>
+<text class="old-sub" x="196" y="151">fork 协调器 · ~300 路打满单核 GIL 撞墙</text>
+
+<!-- Old Arrow 1-2 -->
+<path d="M360 128 H468" stroke="#dc2626" stroke-width="2" fill="none" marker-start="url(#arr-old)" marker-end="url(#arr-old)"/>
+<rect x="368" y="106" width="94" height="42" rx="5" fill="#fef2f2" stroke="#fca5a5" stroke-width="1"/>
+<text class="old-edge" x="415" y="123">arr.tobytes()</text>
+<text class="old-edge" x="415" y="139" style="font-weight:500">ZMQ 整块搬运</text>
+
+<!-- Old Col 2 -->
+<rect x="470" y="96" width="330" height="64" rx="8" fill="#ffffff" stroke="#f87171" stroke-width="1.3"/>
+<text class="old-hd" x="635" y="117">旧 Stage：纯 Python 耦合调度 + 强制拆包</text>
+<text class="old-sub" x="635" y="135">OmniARScheduler 子类侵入 · fast_allocate patch</text>
+<text class="old-sub" x="635" y="151">每块强制 unpack SHM 拷贝再塞回 ZMQ</text>
+
+<!-- Old Arrow 2-3 -->
+<path d="M802 128 H910" stroke="#dc2626" stroke-width="2" fill="none" marker-start="url(#arr-old)" marker-end="url(#arr-old)"/>
+<rect x="810" y="106" width="92" height="42" rx="5" fill="#fef2f2" stroke="#fca5a5" stroke-width="1"/>
+<text class="old-edge" x="856" y="123">现建临时 SHM</text>
+<text class="old-edge" x="856" y="139" style="font-weight:500">__del__ 回收</text>
+
+<!-- Old Col 3 -->
+<rect x="912" y="96" width="334" height="64" rx="8" fill="#ffffff" stroke="#f87171" stroke-width="1.3"/>
+<text class="old-hd" x="1079" y="117">旧 Worker：非连续 D2H + 双轨 SHM 拷贝</text>
+<text class="old-sub" x="1079" y="135">CPU 三通道交织 (6.97ms) + 现建临时 SHM</text>
+<text class="old-sub" x="1079" y="151">ipc.py 与 shm_connector.py 两套不统一</text>
+
+<!-- ==================== TRANSITION RIBBON ==================== -->
+<rect x="240" y="182" width="800" height="26" rx="13" fill="#e6f7f1" stroke="#168773" stroke-width="1.3"/>
+<text class="band-new" x="640" y="199">▼ 重构目标：前端去 Python · Stage Python 壳 + Rust 核 · Worker 留模型写 1 次 SHM 透传 ▼</text>
 
 <!-- ==================== 1. FRONTEND PROCESS ==================== -->
-<rect x="28" y="76" width="330" height="332" rx="12" fill="#f5fbf9" stroke="#168773" stroke-width="1.8"/>
-<text class="col-num" x="44" y="101" fill="#0d4b40">1. 前端进程 · vllm-omni-rs</text>
-<text class="col-tag" x="342" y="101" fill="#168773">纯 Rust · abort</text>
+<rect x="28" y="218" width="330" height="332" rx="12" fill="#f5fbf9" stroke="#168773" stroke-width="1.8"/>
+<text class="col-num" x="44" y="243" fill="#0d4b40">1. 前端进程 · vllm-omni-rs</text>
+<text class="col-tag" x="342" y="243" fill="#168773">纯 Rust · abort</text>
 
-<rect x="44" y="116" width="298" height="62" rx="8" fill="#e3f6ef" stroke="#168773" stroke-width="1.4"/>
-<text class="hd-rs" x="193" y="140">统一单端口协议接入</text>
-<text class="sub-rs" x="193" y="160">HTTP / gRPC / 全双工 WS（复用上游 vllm-rs）</text>
+<rect x="44" y="258" width="298" height="62" rx="8" fill="#e3f6ef" stroke="#168773" stroke-width="1.4"/>
+<text class="hd-rs" x="193" y="282">统一单端口协议接入</text>
+<text class="sub-rs" x="193" y="302">HTTP / gRPC / 全双工 WS（复用上游 vllm-rs）</text>
 
-<rect x="44" y="188" width="298" height="62" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.4"/>
-<text class="hd-omni" x="193" y="212">音频实时处理 &amp; 轻量封装</text>
-<text class="sub-omni" x="193" y="232">omni-audio-core (独立阻塞池) · 纯 Rust fMP4</text>
+<rect x="44" y="330" width="298" height="62" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.4"/>
+<text class="hd-omni" x="193" y="354">音频实时处理 &amp; 轻量封装</text>
+<text class="sub-omni" x="193" y="374">omni-audio-core (独立阻塞池) · 纯 Rust fMP4</text>
 
-<rect x="44" y="260" width="298" height="64" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.4"/>
-<text class="hd-omni" x="193" y="284">多阶段编排 &amp; 全双工单主打断</text>
-<text class="sub-omni" x="193" y="304">控制面星型指挥 DAG · 单主 journal / epoch</text>
+<rect x="44" y="402" width="298" height="64" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.4"/>
+<text class="hd-omni" x="193" y="426">多阶段编排 &amp; 全双工单主打断</text>
+<text class="sub-omni" x="193" y="446">控制面星型指挥 DAG · 单主 journal / epoch</text>
 
-<rect x="44" y="334" width="298" height="58" rx="8" fill="#d4f3e7" stroke="#0f766e" stroke-width="1.5"/>
-<text class="hd-rs" x="193" y="357">共享内存读端 / 输入写端</text>
-<text class="sub-rs" x="193" y="376">96B 句柄验签 · 进程内部 100% 纯 Rust 零 FFI</text>
+<rect x="44" y="476" width="298" height="58" rx="8" fill="#d4f3e7" stroke="#0f766e" stroke-width="1.5"/>
+<text class="hd-rs" x="193" y="499">共享内存读端 / 输入写端</text>
+<text class="sub-rs" x="193" y="518">96B 句柄验签 · 进程内部 100% 纯 Rust 零 FFI</text>
 
 <!-- ==================== 2. STAGE CONTROL PROCESS ==================== -->
-<rect x="470" y="76" width="330" height="332" rx="12" fill="#f6faff" stroke="#2563eb" stroke-width="1.8"/>
-<text class="col-num" x="486" y="101" fill="#15436e">2. Stage 控制进程</text>
-<text class="col-tag" x="784" y="101" fill="#2563eb">Python 壳 + Rust 核</text>
+<rect x="470" y="218" width="330" height="332" rx="12" fill="#f6faff" stroke="#2563eb" stroke-width="1.8"/>
+<text class="col-num" x="486" y="243" fill="#15436e">2. Stage 控制进程</text>
+<text class="col-tag" x="784" y="243" fill="#2563eb">Python 壳 + Rust 核</text>
 
-<rect x="486" y="118" width="298" height="82" rx="8" fill="#e8f3fe" stroke="#2563eb" stroke-width="1.5"/>
-<text class="hd-py" x="635" y="144">Python Stage / Executor 外壳</text>
-<text class="sub-py" x="635" y="165">接收前端控制帧 · 广播 BatchPlan 给多卡 Worker</text>
-<text class="sub-py" x="635" y="184">保留 Cache-DiT / TeaCache 算法策略钩子</text>
+<rect x="486" y="260" width="298" height="82" rx="8" fill="#e8f3fe" stroke="#2563eb" stroke-width="1.5"/>
+<text class="hd-py" x="635" y="286">Python Stage / Executor 外壳</text>
+<text class="sub-py" x="635" y="307">对接上游多卡执行器 · 单卡 UniProc 同进程直调</text>
+<text class="sub-py" x="635" y="326">保留 Cache-DiT / TeaCache 高频算法策略钩子</text>
 
 <!-- Boundary #2 PyO3 in Stage -->
-<path d="M635 202 V250" stroke="#7c3aed" stroke-width="2.4" fill="none" marker-start="url(#arr-ffi)" marker-end="url(#arr-ffi)"/>
-<rect x="504" y="214" width="262" height="24" rx="5" fill="#f5f3ff" stroke="#a78bfa" stroke-width="1.2"/>
-<text class="edge-ffi" x="635" y="230">交界 ② · 同进程 PyO3 / 公开钩子 (unwind)</text>
+<path d="M635 344 V392" stroke="#7c3aed" stroke-width="2.4" fill="none" marker-start="url(#arr-ffi)" marker-end="url(#arr-ffi)"/>
+<rect x="504" y="356" width="262" height="24" rx="5" fill="#f5f3ff" stroke="#a78bfa" stroke-width="1.2"/>
+<text class="edge-ffi" x="635" y="372">交界 ② · 批级 PyO3 / 公开钩子 (unwind)</text>
 
-<rect x="486" y="253" width="298" height="106" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.5"/>
-<text class="hd-omni" x="635" y="277">Rust 调度与 KV 控制内核</text>
-<text class="sub-omni" x="635" y="298">AR：公开钩子复用上游 #66862 / #72882 (不双链)</text>
-<text class="sub-omni" x="635" y="317">Diffusion：通用队列 / 热槽 / 96B 句柄原样透传</text>
-<text class="sub-omni" x="635" y="336">WorldKV：6-DoF 检索 · 按回传水位安全释放槽位</text>
+<rect x="486" y="395" width="298" height="106" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.5"/>
+<text class="hd-omni" x="635" y="419">Rust 调度与 KV 控制内核</text>
+<text class="sub-omni" x="635" y="440">AR：公开钩子复用上游 #66862 / #72882 (不双链)</text>
+<text class="sub-omni" x="635" y="459">Diffusion：通用队列 / 热槽 / 96B 句柄原样透传</text>
+<text class="sub-omni" x="635" y="478">WorldKV：6-DoF 检索 · 按回传水位安全释放槽位</text>
 
-<text class="foot-note" x="635" y="388">纯 CPU 调度与账本进程 · 不持有 GPU / CUDA Context</text>
+<text class="foot-note" x="635" y="530">每步仅 1 次批级调用 · 机制沉 Rust / 策略留 Python</text>
 
 <!-- ==================== 3. WORKER EXECUTION PROCESS ==================== -->
-<rect x="912" y="76" width="340" height="332" rx="12" fill="#f0f7ff" stroke="#2563eb" stroke-width="1.8"/>
-<text class="col-num" x="928" y="101" fill="#15436e">3. Worker 进程（单/多卡）</text>
-<text class="col-tag" x="1236" y="101" fill="#2563eb">模型永久留 Python</text>
+<rect x="912" y="218" width="340" height="332" rx="12" fill="#f0f7ff" stroke="#2563eb" stroke-width="1.8"/>
+<text class="col-num" x="928" y="243" fill="#15436e">3. Worker 进程（单/多卡）</text>
+<text class="col-tag" x="1236" y="243" fill="#2563eb">模型永久留 Python</text>
 
-<rect x="928" y="116" width="308" height="72" rx="8" fill="#e8f3fe" stroke="#2563eb" stroke-width="1.5"/>
-<text class="hd-py" x="1082" y="139">Python Worker &amp; Model Runner</text>
-<text class="sub-py" x="1082" y="159">538k 行 PyTorch 模型 · GPU 连续化 / 转 YUV420p</text>
-<text class="sub-py" x="1082" y="177">完成后向 Stage 回传 completed_step_watermark</text>
+<rect x="928" y="258" width="308" height="72" rx="8" fill="#e8f3fe" stroke="#2563eb" stroke-width="1.5"/>
+<text class="hd-py" x="1082" y="281">Python Worker &amp; Model Runner</text>
+<text class="sub-py" x="1082" y="301">538k 行 PyTorch 模型 · GPU 连续化 / 转 YUV420p</text>
+<text class="sub-py" x="1082" y="319">完成后向 Stage 回传 completed_step_watermark</text>
 
 <!-- Boundary #2 PyO3 in Worker -->
-<path d="M1082 189 V230" stroke="#7c3aed" stroke-width="2.4" fill="none" marker-start="url(#arr-ffi)" marker-end="url(#arr-ffi)"/>
-<rect x="952" y="198" width="260" height="22" rx="5" fill="#f5f3ff" stroke="#a78bfa" stroke-width="1.2"/>
-<text class="edge-ffi" x="1082" y="213">交界 ② · 同进程 PyO3 (unwind)：SHM/RDMA 票据</text>
+<path d="M1082 331 V372" stroke="#7c3aed" stroke-width="2.4" fill="none" marker-start="url(#arr-ffi)" marker-end="url(#arr-ffi)"/>
+<rect x="952" y="340" width="260" height="22" rx="5" fill="#f5f3ff" stroke="#a78bfa" stroke-width="1.2"/>
+<text class="edge-ffi" x="1082" y="355">交界 ② · 同进程 PyO3 (unwind)：SHM/RDMA 票据</text>
 
-<rect x="928" y="232" width="308" height="58" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.5"/>
-<text class="hd-omni" x="1082" y="255">Rust 连接器写端（omni-stage-connector）</text>
-<text class="sub-omni" x="1082" y="274">写 Egress SHM 签发 96B 句柄 · 管跨机 RDMA 租约</text>
+<rect x="928" y="374" width="308" height="58" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.5"/>
+<text class="hd-omni" x="1082" y="397">Rust 连接器写端（omni-stage-connector）</text>
+<text class="sub-omni" x="1082" y="416">写 1 次 Egress SHM 签发 96B 句柄 · 管 RDMA 租约</text>
 
 <!-- Boundary #3 Native Libs -->
-<path d="M1082 291 V320" stroke="#475569" stroke-width="1.9" fill="none" marker-end="url(#arr-nat)"/>
-<rect x="974" y="295" width="216" height="20" rx="4" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
-<text class="edge-nat" x="1082" y="309">交界 ③ · 永久原生设备库调用</text>
+<path d="M1082 433 V462" stroke="#475569" stroke-width="1.9" fill="none" marker-end="url(#arr-nat)"/>
+<rect x="974" y="437" width="216" height="20" rx="4" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+<text class="edge-nat" x="1082" y="451">交界 ③ · 永久原生设备库调用</text>
 
-<rect x="928" y="322" width="308" height="72" rx="8" fill="#eef2f6" stroke="#64748b" stroke-width="1.5"/>
-<text class="hd-hw" x="1082" y="345">C++ / CUDA 原生设备生态（永久不重写）</text>
-<text class="sub-hw" x="1082" y="364">PyTorch · CUDA Graph · Triton · OpenSSL (8.4GB/s)</text>
-<text class="sub-hw" x="1082" y="381">有卡直连 NVENC 硬编 · 跨机 NCCL/NIXL/Mooncake</text>
+<rect x="928" y="464" width="308" height="72" rx="8" fill="#eef2f6" stroke="#64748b" stroke-width="1.5"/>
+<text class="hd-hw" x="1082" y="487">C++ / CUDA 原生设备生态（永久不重写）</text>
+<text class="sub-hw" x="1082" y="506">PyTorch · CUDA Graph · Triton · OpenSSL (8.4GB/s)</text>
+<text class="sub-hw" x="1082" y="523">有卡直连 NVENC 硬编 · 跨机 NCCL/NIXL/Mooncake</text>
 
 <!-- ==================== HORIZONTAL BRIDGES BETWEEN THE 3 PROCESSES ==================== -->
-<!-- Frontend <-> Stage (ZMQ Control) -->
-<path d="M360 162 H468" stroke="#2563eb" stroke-width="2.4" fill="none" marker-start="url(#arr-ipc)" marker-end="url(#arr-ipc)"/>
-<rect x="368" y="132" width="94" height="44" rx="6" fill="#eff6ff" stroke="#60a5fa" stroke-width="1.2"/>
-<text class="edge-ipc" x="415" y="150">交界 ①</text>
-<text class="edge-ipc" x="415" y="167" style="font-weight:500">ZMQ + 96B</text>
+<path d="M360 304 H468" stroke="#2563eb" stroke-width="2.4" fill="none" marker-start="url(#arr-ipc)" marker-end="url(#arr-ipc)"/>
+<rect x="368" y="274" width="94" height="44" rx="6" fill="#eff6ff" stroke="#60a5fa" stroke-width="1.2"/>
+<text class="edge-ipc" x="415" y="292">交界 ①</text>
+<text class="edge-ipc" x="415" y="309" style="font-weight:500">ZMQ + 96B</text>
 
-<!-- Stage <-> Worker (Python IPC) -->
-<path d="M802 152 H910" stroke="#2563eb" stroke-width="2.4" fill="none" marker-start="url(#arr-ipc)" marker-end="url(#arr-ipc)"/>
-<rect x="810" y="122" width="92" height="44" rx="6" fill="#eff6ff" stroke="#60a5fa" stroke-width="1.2"/>
-<text class="edge-ipc" x="856" y="140">Py IPC</text>
-<text class="edge-ipc" x="856" y="157" style="font-weight:500">Plan↔水位</text>
+<path d="M802 294 H910" stroke="#2563eb" stroke-width="2.4" fill="none" marker-start="url(#arr-ipc)" marker-end="url(#arr-ipc)"/>
+<rect x="810" y="264" width="92" height="44" rx="6" fill="#eff6ff" stroke="#60a5fa" stroke-width="1.2"/>
+<text class="edge-ipc" x="856" y="282">Py IPC</text>
+<text class="edge-ipc" x="856" y="299" style="font-weight:500">Plan↔水位</text>
 
-<!-- Bidirectional SHM Zero-Copy Highway (Frontend <-> Worker Connector, cleanly routed below processes) -->
-<path d="M193 408 V434 H1082 V408" stroke="#0f766e" stroke-width="2.4" stroke-dasharray="7,4" fill="none" marker-start="url(#arr-shm)" marker-end="url(#arr-shm)"/>
-<rect x="400" y="420" width="480" height="26" rx="6" fill="#ecfdf5" stroke="#10b981" stroke-width="1.3"/>
-<text class="edge-shm" x="640" y="437">双向共享内存零拷贝高速路（Ingress 前端写 / Egress Worker 写 · Stage 零拷贝透传）</text>
+<!-- Bidirectional SHM Zero-Copy Highway -->
+<path d="M193 550 V576 H1082 V550" stroke="#0f766e" stroke-width="2.4" stroke-dasharray="7,4" fill="none" marker-start="url(#arr-shm)" marker-end="url(#arr-shm)"/>
+<rect x="400" y="562" width="480" height="26" rx="6" fill="#ecfdf5" stroke="#10b981" stroke-width="1.3"/>
+<text class="edge-shm" x="640" y="579">双向共享内存零拷贝高速路（Ingress 前端写 / Egress Worker 写 · Stage 零拷贝透传）</text>
 
 <!-- ==================== BOTTOM ROW: OPTIONAL SIDECARS & P2P DATA PLANE ==================== -->
-<rect x="28" y="464" width="388" height="82" rx="10" fill="#fef2f2" stroke="#dc2626" stroke-width="1.4" stroke-dasharray="5,3"/>
-<text class="hd-c" x="222" y="488">可选辅助进程 A：独立视频软编池（C libx264 / PyAV）</text>
-<text class="sub-c" x="222" y="509">仅 A100 / H100 / H200 / B200 无 NVENC 卡启用</text>
-<text class="sub-c" x="222" y="528">前端经 UDS 交 96B 句柄（读 GPU YUV420p）↔ 返 H.264 NAL，故障不崩前端</text>
+<rect x="28" y="606" width="388" height="82" rx="10" fill="#fef2f2" stroke="#dc2626" stroke-width="1.4" stroke-dasharray="5,3"/>
+<text class="hd-c" x="222" y="630">可选辅助进程 A：独立视频软编池（C libx264 / PyAV）</text>
+<text class="sub-c" x="222" y="651">仅 A100 / H100 / H200 / B200 无 NVENC 卡启用</text>
+<text class="sub-c" x="222" y="670">前端经 UDS 交 96B 句柄（读 GPU YUV420p）↔ 返 H.264 NAL，故障不崩前端</text>
 
-<rect x="436" y="464" width="396" height="82" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="1.4"/>
-<text class="hd-omni" x="634" y="488">可选辅助进程 B：集群协调服务端（omni-coordinator）</text>
-<text class="sub-omni" x="634" y="509">单机单前端可同进程启用；多前端副本部署时独立运行</text>
-<text class="sub-omni" x="634" y="528">经 ZMQ PUB/SUB 广播版本化成员快照，前端滚动升级零脑裂</text>
+<rect x="436" y="606" width="396" height="82" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="1.4"/>
+<text class="hd-omni" x="634" y="630">可选辅助进程 B：集群协调服务端（omni-coordinator）</text>
+<text class="sub-omni" x="634" y="651">单机单前端可同进程启用；多前端副本部署时独立运行</text>
+<text class="sub-omni" x="634" y="670">经 ZMQ PUB/SUB 广播版本化成员快照，前端滚动升级零脑裂</text>
 
-<rect x="852" y="464" width="400" height="82" rx="10" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.4" stroke-dasharray="5,3"/>
-<text class="hd-rs" x="1052" y="488">多阶段数据直连：Stage 间 P2P 传输（不绕回前端）</text>
-<text class="sub-rs" x="1052" y="509">Thinker → Talker · DiT → VAE 中间大张量点对点直传</text>
-<text class="sub-rs" x="1052" y="528">同机走 96B SHM 句柄 · 跨机走 RDMA/Mooncake 显式租约</text>
+<rect x="852" y="606" width="400" height="82" rx="10" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.4" stroke-dasharray="5,3"/>
+<text class="hd-rs" x="1052" y="630">多阶段数据直连：Stage 间 P2P 传输（不绕回前端）</text>
+<text class="sub-rs" x="1052" y="651">Thinker → Talker · DiT → VAE 中间大张量点对点直传</text>
+<text class="sub-rs" x="1052" y="670">同机走 96B SHM 句柄 · 跨机走 RDMA/Mooncake 显式租约</text>
 
 <!-- ==================== LEGEND BAR ==================== -->
-<rect x="28" y="562" width="1224" height="42" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<rect x="28" y="706" width="1224" height="42" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
 
-<line x1="48" y1="583" x2="82" y2="583" stroke="#2563eb" stroke-width="2.4"/>
-<text class="leg-tx" x="90" y="587" fill="#1e40af">交界 ① 跨进程消息 (ZMQ / UDS / IPC)</text>
+<line x1="48" y1="727" x2="82" y2="727" stroke="#2563eb" stroke-width="2.4"/>
+<text class="leg-tx" x="90" y="731" fill="#1e40af">交界 ① 跨进程消息 (ZMQ / UDS / IPC)</text>
 
-<line x1="366" y1="583" x2="400" y2="583" stroke="#7c3aed" stroke-width="2.4"/>
-<text class="leg-tx" x="408" y="587" fill="#5b21b6">交界 ② 同进程 PyO3 / 公开钩子 (Python↔Rust)</text>
+<line x1="366" y1="727" x2="400" y2="727" stroke="#7c3aed" stroke-width="2.4"/>
+<text class="leg-tx" x="408" y="731" fill="#5b21b6">交界 ② 同进程 PyO3 / 公开钩子 (Python↔Rust)</text>
 
-<line x1="726" y1="583" x2="760" y2="583" stroke="#475569" stroke-width="2.2"/>
-<text class="leg-tx" x="768" y="587" fill="#334155">交界 ③ 底层 C++ / CUDA 原生库</text>
+<line x1="726" y1="727" x2="760" y2="727" stroke="#475569" stroke-width="2.2"/>
+<text class="leg-tx" x="768" y="731" fill="#334155">交界 ③ 底层 C++ / CUDA 原生库</text>
 
-<line x1="998" y1="583" x2="1032" y2="583" stroke="#0f766e" stroke-width="2.4" stroke-dasharray="6,3"/>
-<text class="leg-tx" x="1040" y="587" fill="#0f766e">零拷贝 SHM / P2P RDMA</text>
+<line x1="998" y1="727" x2="1032" y2="727" stroke="#0f766e" stroke-width="2.4" stroke-dasharray="6,3"/>
+<text class="leg-tx" x="1040" y="731" fill="#0f766e">零拷贝 SHM / P2P RDMA</text>
 </svg>
