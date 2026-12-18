@@ -1,0 +1,177 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="624" viewBox="0 0 1280 624" role="img" aria-labelledby="title desc">
+<title id="title">8.1 上游 #72769 默认 auto 回退策略与分层升级验证链</title>
+<desc id="desc">上下两区架构图：上区展示三大启动入口经上游 #72401/#72769/#74449 与 --dry-run 探针裁决后进入单端口 vllm-omni-rs、安全回退 Python 单主入口或 Fail-closed 拒绝启动，且前两条路径共享同一套协议与多阶段契约回归测试；下区展示升级上游 vLLM 时的五步分层验证链。</desc>
+<defs>
+  <marker id="arr-vllm" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+    <path fill="#168773" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <marker id="arr-ipc" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+    <path fill="#2563eb" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <marker id="arr-red" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+    <path fill="#dc2626" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <marker id="arr-omni" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+    <path fill="#d97706" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <style>
+    text { font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; }
+    .title { font-size: 20px; font-weight: 700; fill: #10263b; text-anchor: middle; }
+    .sub { font-size: 12px; fill: #587084; text-anchor: middle; }
+    .sec-hd { font-size: 12.6px; font-weight: 700; fill: #10263b; }
+    .hd-rs { font-size: 12.2px; font-weight: 700; fill: #0d4b40; text-anchor: middle; }
+    .sub-rs { font-size: 10.2px; fill: #25685b; text-anchor: middle; }
+    .hd-omni { font-size: 12.2px; font-weight: 700; fill: #854607; text-anchor: middle; }
+    .sub-omni { font-size: 10.2px; fill: #9c5b14; text-anchor: middle; }
+    .hd-py { font-size: 12.2px; font-weight: 700; fill: #15436e; text-anchor: middle; }
+    .sub-py { font-size: 10.2px; fill: #35638d; text-anchor: middle; }
+    .hd-c { font-size: 12px; font-weight: 700; fill: #991b1b; text-anchor: middle; }
+    .sub-c { font-size: 10px; fill: #9f2d2d; text-anchor: middle; }
+    .edge-tx { font-size: 9.8px; font-weight: 700; text-anchor: middle; }
+    .step-n { font-size: 11px; font-weight: 700; fill: #ffffff; text-anchor: middle; }
+  </style>
+</defs>
+
+<rect width="1280" height="624" rx="14" fill="#ffffff"/>
+
+<!-- Title -->
+<text class="title" x="640" y="31">8.1 上游 #72769 默认 auto 回退策略与分层升级验证链</text>
+<text class="sub" x="640" y="51">防止上游默认切 Rust 前端时静默误切 Omni 插件路由，并固化跨仓升级的五步最小回归顺序</text>
+
+<!-- ==================== TOP PANEL: AUTO FALLBACK DECISION ==================== -->
+<rect x="20" y="68" width="1238" height="352" rx="13" fill="#fafcfd" stroke="#cbd5e1" stroke-width="1.4"/>
+<text class="sec-hd" x="36" y="92">上 · 上游 auto 默认化与单端口扩展裁决流（VLLM_USE_RUST_FRONTEND = auto / 1 / 0）</text>
+
+<!-- Col 1: 3 Entrypoints -->
+<rect x="38" y="114" width="212" height="278" rx="10" fill="#f0f7ff" stroke="#2563eb" stroke-width="1.6"/>
+<text class="hd-py" x="144" y="139">三入口必测矩阵</text>
+<text class="sub-py" x="144" y="158">每次升级上游强制回归</text>
+
+<rect x="54" y="174" width="180" height="54" rx="7" fill="#ffffff" stroke="#93c5fd" stroke-width="1.2"/>
+<text class="hd-py" x="144" y="197" style="font-size:11.6px">vllm serve</text>
+<text class="sub-py" x="144" y="216">纯文本标准入口</text>
+
+<rect x="54" y="242" width="180" height="54" rx="7" fill="#ffffff" stroke="#93c5fd" stroke-width="1.2"/>
+<text class="hd-py" x="144" y="265" style="font-size:11.6px">vllm serve --omni</text>
+<text class="sub-py" x="144" y="284">上游插件注入入口</text>
+
+<rect x="54" y="310" width="180" height="54" rx="7" fill="#ffffff" stroke="#93c5fd" stroke-width="1.2"/>
+<text class="hd-py" x="144" y="333" style="font-size:11.6px">vllm-omni serve</text>
+<text class="sub-py" x="144" y="352">Omni 原生多模态入口</text>
+
+<!-- Arrow Entrypoints -> Probe -->
+<path d="M252 253 H294" stroke="#2563eb" stroke-width="2.2" fill="none" marker-end="url(#arr-ipc)"/>
+
+<!-- Col 2: Probe Decision -->
+<rect x="296" y="142" width="246" height="222" rx="12" fill="#ffffff" stroke="#168773" stroke-width="2"/>
+<text class="hd-rs" x="419" y="170" style="font-size:12.8px">启动期探针与插件裁决</text>
+<text class="sub-rs" x="419" y="190">frontend_selection.py (#72401)</text>
+
+<rect x="312" y="206" width="214" height="44" rx="6" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.1"/>
+<text class="hd-rs" x="419" y="224" style="font-size:11px">① 检测 #74449 扩展能力</text>
+<text class="sub-rs" x="419" y="241">校验 --dry-run 路由注册通过</text>
+
+<rect x="312" y="260" width="214" height="44" rx="6" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.1"/>
+<text class="hd-py" x="419" y="278" style="font-size:11px">② 扫描 general / endpoint 插件</text>
+<text class="sub-py" x="419" y="295">检测到未适配插件时 auto 回退</text>
+
+<rect x="312" y="314" width="214" height="36" rx="6" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.1"/>
+<text class="sub-omni" x="419" y="336" style="font-weight:600">锁定上游 tag + 每日漂移探测</text>
+
+<!-- Col 3: 3 Branches -->
+<!-- Branch 1: Rust Frontend -->
+<rect x="614" y="114" width="332" height="82" rx="9" fill="#dff5ec" stroke="#168773" stroke-width="1.7"/>
+<text class="hd-rs" x="780" y="138">单端口编译扩展 · vllm-omni-rs</text>
+<text class="sub-rs" x="780" y="158">同监听端口挂载标准 Chat + Omni 路由与编排</text>
+<text class="sub-rs" x="780" y="177" style="font-weight:600">全链路纯 Rust 前端，零独立 proxy 跳数</text>
+
+<!-- Branch 2: Python Fallback -->
+<rect x="614" y="212" width="332" height="82" rx="9" fill="#e8f3fe" stroke="#2563eb" stroke-width="1.7"/>
+<text class="hd-py" x="780" y="236">锁定现有 Python 单主入口</text>
+<text class="sub-py" x="780" y="256">按 #72401 插件规则安全回退 Python 前端</text>
+<text class="sub-py" x="780" y="275" style="font-weight:600">防止 #72769 静默切进不支持 Omni 的前端</text>
+
+<!-- Branch 3: Fail-closed -->
+<rect x="614" y="310" width="332" height="82" rx="9" fill="#fef2f2" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="6,3"/>
+<text class="hd-c" x="780" y="334">Fail-closed 拒绝启动</text>
+<text class="sub-c" x="780" y="354">显式强制 VLLM_USE_RUST_FRONTEND=1 但不兼容</text>
+<text class="sub-c" x="780" y="373" style="font-weight:600">明确报错退出，避免误判已走 Rust 路径</text>
+
+<!-- Arrows Probe -> Branches -->
+<path d="M544 196 H578 V155 H612" stroke="#168773" stroke-width="2.2" fill="none" marker-end="url(#arr-vllm)"/>
+<rect x="550" y="132" width="54" height="19" rx="4" fill="#dff5ec" stroke="#6ee7b7" stroke-width="1"/>
+<text class="edge-tx" x="577" y="145" fill="#0d4b40">扩展通过</text>
+
+<path d="M544 253 H612" stroke="#2563eb" stroke-width="2.2" fill="none" marker-end="url(#arr-ipc)"/>
+<rect x="550" y="230" width="54" height="19" rx="4" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/>
+<text class="edge-tx" x="577" y="243" fill="#1d4ed8">auto回退</text>
+
+<path d="M544 310 H578 V351 H612" stroke="#dc2626" stroke-width="2.2" fill="none" marker-end="url(#arr-red)"/>
+<rect x="550" y="355" width="54" height="19" rx="4" fill="#fef2f2" stroke="#fca5a5" stroke-width="1"/>
+<text class="edge-tx" x="577" y="368" fill="#b91c1c">强制失败</text>
+
+<!-- Col 4: Shared Contract Suite -->
+<rect x="1008" y="130" width="232" height="148" rx="11" fill="#fff4e0" stroke="#d97706" stroke-width="1.7"/>
+<text class="hd-omni" x="1124" y="158">统一契约回归门禁</text>
+<text class="sub-omni" x="1124" y="180">两条可用入口共享同一套验收：</text>
+<text class="sub-omni" x="1124" y="201">① 双向 Schema 黄金字节</text>
+<text class="sub-omni" x="1124" y="220">② 多阶段 DAG / 打断对拍</text>
+<text class="sub-omni" x="1124" y="239">③ 实验路由仅单点迭代</text>
+<text class="sub-omni" x="1124" y="260" style="font-weight:600">严禁双栈长期双写漂移</text>
+
+<!-- Converging arrows to Contract Suite -->
+<path d="M948 155 H978 V186 H1006" stroke="#168773" stroke-width="2" fill="none" marker-end="url(#arr-vllm)"/>
+<path d="M948 253 H978 V222 H1006" stroke="#2563eb" stroke-width="2" fill="none" marker-end="url(#arr-ipc)"/>
+
+<!-- ==================== BOTTOM PANEL: 5-STEP UPGRADE VERIFICATION CHAIN ==================== -->
+<rect x="20" y="438" width="1238" height="166" rx="13" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.4"/>
+<text class="sec-hd" x="36" y="464">下 · 升级上游 vLLM 时的五步分层验证顺序（由底向上逐层排错，防止问题混叠）</text>
+
+<!-- Step 1 -->
+<rect x="36" y="482" width="214" height="104" rx="9" fill="#e8f3fe" stroke="#2563eb" stroke-width="1.5"/>
+<circle cx="58" cy="504" r="11" fill="#2563eb"/><text class="step-n" x="58" y="508">1</text>
+<text class="hd-py" x="150" y="508" style="font-size:11.6px">普通 vllm serve</text>
+<text class="sub-py" x="143" y="532">确认上游主干基线可拉起</text>
+<text class="sub-py" x="143" y="550">排除上游自身回归故障</text>
+<text class="sub-py" x="143" y="569" style="font-weight:600">入口层冒烟通过</text>
+
+<path d="M252 534 H276" stroke="#2563eb" stroke-width="2.1" fill="none" marker-end="url(#arr-ipc)"/>
+
+<!-- Step 2 -->
+<rect x="278" y="482" width="214" height="104" rx="9" fill="#e8f3fe" stroke="#2563eb" stroke-width="1.5"/>
+<circle cx="300" cy="504" r="11" fill="#2563eb"/><text class="step-n" x="300" y="508">2</text>
+<text class="hd-py" x="394" y="508" style="font-size:11.6px">Omni 插件回退</text>
+<text class="sub-py" x="385" y="532">测 --omni 与 vllm-omni serve</text>
+<text class="sub-py" x="385" y="550">验证 #72769 auto 安全回退</text>
+<text class="sub-py" x="385" y="569" style="font-weight:600">验证 Py3.13t no-GIL 回退</text>
+
+<path d="M494 534 H518" stroke="#d97706" stroke-width="2.1" fill="none" marker-end="url(#arr-omni)"/>
+
+<!-- Step 3 -->
+<rect x="520" y="482" width="214" height="104" rx="9" fill="#fff4e0" stroke="#d97706" stroke-width="1.5"/>
+<circle cx="542" cy="504" r="11" fill="#d97706"/><text class="step-n" x="542" y="508">3</text>
+<text class="hd-omni" x="634" y="508" style="font-size:11.6px">rust-common 契约</text>
+<text class="sub-omni" x="627" y="532">跑双向黄金字节 + 字段数校验</text>
+<text class="sub-omni" x="627" y="550">测 96B 句柄与双向 SHM 布局</text>
+<text class="sub-omni" x="627" y="569" style="font-weight:600">拦截 #68343 静默漂移</text>
+
+<path d="M736 534 H760" stroke="#d97706" stroke-width="2.1" fill="none" marker-end="url(#arr-omni)"/>
+
+<!-- Step 4 -->
+<rect x="762" y="482" width="218" height="104" rx="9" fill="#fff4e0" stroke="#d97706" stroke-width="1.5"/>
+<circle cx="784" cy="504" r="11" fill="#d97706"/><text class="step-n" x="784" y="508">4</text>
+<text class="hd-omni" x="878" y="508" style="font-size:11.6px">轨道 B 伴生与钩子</text>
+<text class="sub-omni" x="871" y="532">验 omni-audio / worldkv / sched</text>
+<text class="sub-omni" x="871" y="550">验上游 #66862/#72882 公开钩子</text>
+<text class="sub-omni" x="871" y="569" style="font-weight:600">确认与 vllm 共存零双 .so 冲突</text>
+
+<path d="M982 534 H1006" stroke="#168773" stroke-width="2.1" fill="none" marker-end="url(#arr-vllm)"/>
+
+<!-- Step 5 -->
+<rect x="1008" y="482" width="232" height="104" rx="9" fill="#dff5ec" stroke="#168773" stroke-width="1.7"/>
+<circle cx="1030" cy="504" r="11" fill="#168773"/><text class="step-n" x="1030" y="508">5</text>
+<text class="hd-rs" x="1132" y="508" style="font-size:11.6px">轨道 A · vllm-omni-rs</text>
+<text class="sub-rs" x="1124" y="532">编译单端口二进制 + 夜间漂移检查</text>
+<text class="sub-rs" x="1124" y="550">全双工 / 视频 / 协调器端到端验收</text>
+<text class="sub-rs" x="1124" y="569" style="font-weight:600">全链路绿灯后准予升级发版</text>
+</svg>

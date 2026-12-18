@@ -1001,7 +1001,7 @@ OnDemandShmHandle { shm_name: [u8; 30], nbytes: u64, monotonic_id: u64, shape: [
 
 <a id="fig-24"></a>
 
-**图 18　双轨构建产物与启动期一次性选择**
+**图 18　双轨独立构建产物与启动期一次性裁决**（物理隔离 `rust-common` / `rust-native (unwind)` / `rust-frontend (abort)`，全进程组一次写死；独立高清 SVG 渲染）
 
 ```mermaid
 flowchart TB
@@ -1044,7 +1044,7 @@ flowchart TB
 
 <a id="fig-25"></a>
 
-**图 19　实例级灰度与安全回滚**（启动期锁定后端，异常时按实例摘流回滚而非请求中途切协议）
+**图 19　实例级灰度发布与安全回滚流程**（启动期锁定后端，异常时按实例摘流排空并显式 `release()` 回退，绝不在请求中途切协议；独立高清 SVG 渲染）
 
 ```mermaid
 flowchart TB
@@ -1071,7 +1071,7 @@ flowchart TB
 
 <a id="fig-26"></a>
 
-**图 20　从 P0 纯 Python / GPU 止损到图 6 终极双轨 Rust 架构的门控四阶段演进**
+**图 20　从 P0 纯 Python / GPU 止损到图 6 终极双轨 Rust 架构的门控四阶段演进**（以「上游里程碑 + 性能/一致性门槛」事件驱动推进；独立高清 SVG 渲染）
 
 ```mermaid
 flowchart TB
@@ -1115,7 +1115,7 @@ flowchart TB
 
 <a id="fig-27"></a>
 
-**图 21　世界模型端到端测量点**（控制事件与下一块可能错位，需要记录真正应用的块号）
+**图 21　世界模型端到端测量点（t0 → t7）与时钟 / 内存上报口径**（记录真正生效的 chunk 块号，剔除预热统一报告 P50/P95/P99/Max；独立高清 SVG 渲染）
 
 ```mermaid
 sequenceDiagram
@@ -1181,7 +1181,7 @@ sequenceDiagram
 
 <a id="fig-14"></a>
 
-**图 22　上游 `auto` 默认化与单端口扩展回退策略**
+**图 22　上游 `#72769` 默认 `auto` 回退策略与分层升级验证链**（三入口必测 + 统一契约回归 + 由底向上五步排错；独立高清 SVG 渲染）
 
 ```mermaid
 flowchart LR

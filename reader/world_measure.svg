@@ -1,0 +1,138 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="584" viewBox="0 0 1280 584" role="img" aria-labelledby="title desc">
+<title id="title">6.2 世界模型端到端测量点（t0 → t7）与时钟 / 内存上报口径</title>
+<desc id="desc">四泳道世界模型端到端测量点时序图：展示客户端 t0 提交动作、前端 t1 接纳转发、Stage t2 指定应用块号、Worker t3 推理与 GPU 连续化/NVENC 就绪、t4 写共享区签发 96B 句柄、Stage t5 零拷贝透传、前端 t6 fMP4 封装并显式 release、客户端 t7 收到画面，底部汇总单调时钟、块号对齐与内存分离上报口径。</desc>
+<defs>
+  <marker id="arr-ipc" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+    <path fill="#2563eb" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <marker id="arr-vllm" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+    <path fill="#168773" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <marker id="arr-omni" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+    <path fill="#d97706" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <style>
+    text { font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; }
+    .title { font-size: 20px; font-weight: 700; fill: #10263b; text-anchor: middle; }
+    .sub { font-size: 12px; fill: #587084; text-anchor: middle; }
+    .lane-hd { font-size: 12.6px; font-weight: 700; text-anchor: middle; }
+    .lane-sub { font-size: 10.2px; text-anchor: middle; }
+    .t-pill { font-size: 11px; font-weight: 700; fill: #ffffff; text-anchor: middle; }
+    .step-tx { font-size: 11px; font-weight: 600; fill: #10263b; }
+    .step-sub { font-size: 10px; fill: #587084; }
+    .span-tx { font-size: 10.4px; font-weight: 700; text-anchor: middle; }
+    .rule-hd { font-size: 11.6px; font-weight: 700; text-anchor: middle; }
+    .rule-tx { font-size: 10.4px; fill: #334155; text-anchor: middle; }
+  </style>
+</defs>
+
+<rect width="1280" height="584" rx="14" fill="#ffffff"/>
+
+<!-- Title -->
+<text class="title" x="640" y="31">6.2 世界模型端到端测量点（t0 → t7）与时钟 / 内存上报口径</text>
+<text class="sub" x="640" y="51">以客户端同一单调时钟计算端到端 t7 − t0；明确记录动作真正生效的 chunk 块号，避免控制事件与下一块错位</text>
+
+<!-- ==================== 4 PARTICIPANT HEADERS ==================== -->
+<!-- Col centers: C=170, A=480, S=790, W=1100 -->
+<rect x="64" y="72" width="212" height="54" rx="9" fill="#e8f3fe" stroke="#2563eb" stroke-width="1.6"/>
+<text class="lane-hd" x="170" y="95" fill="#15436e">客户端（Client）</text>
+<text class="lane-sub" x="170" y="114" fill="#35638d">同源单调时钟算 t7 − t0</text>
+
+<rect x="374" y="72" width="212" height="54" rx="9" fill="#dff5ec" stroke="#168773" stroke-width="1.6"/>
+<text class="lane-hd" x="480" y="95" fill="#0d4b40">前端（vllm-omni-rs）</text>
+<text class="lane-sub" x="480" y="114" fill="#25685b">入口编排 · fMP4 / 软编派发</text>
+
+<rect x="684" y="72" width="212" height="54" rx="9" fill="#fff4e0" stroke="#d97706" stroke-width="1.6"/>
+<text class="lane-hd" x="790" y="95" fill="#854607">Stage 控制进程</text>
+<text class="lane-sub" x="790" y="114" fill="#9c5b14">调度合批 · 96B 零拷贝透传</text>
+
+<rect x="994" y="72" width="212" height="54" rx="9" fill="#e8f3fe" stroke="#2563eb" stroke-width="1.6"/>
+<text class="lane-hd" x="1100" y="95" fill="#15436e">Worker（GPU 执行）</text>
+<text class="lane-sub" x="1100" y="114" fill="#35638d">推理 · GPU 连续/NVENC · 写 SHM</text>
+
+<!-- Lifelines -->
+<line x1="170" y1="126" x2="170" y2="452" stroke="#cbd5e1" stroke-width="1.8" stroke-dasharray="5,4"/>
+<line x1="480" y1="126" x2="480" y2="452" stroke="#99d5c9" stroke-width="1.8" stroke-dasharray="5,4"/>
+<line x1="790" y1="126" x2="790" y2="452" stroke="#fcd34d" stroke-width="1.8" stroke-dasharray="5,4"/>
+<line x1="1100" y1="126" x2="1100" y2="452" stroke="#cbd5e1" stroke-width="1.8" stroke-dasharray="5,4"/>
+
+<!-- Left Phase Span Brackets (x=22..44) -->
+<rect x="22" y="144" width="26" height="90" rx="5" fill="#e8f3fe" stroke="#93c5fd" stroke-width="1"/>
+<text class="span-tx" x="35" y="193" fill="#15436e" transform="rotate(-90 35 193)">控制入站</text>
+
+<rect x="22" y="246" width="26" height="86" rx="5" fill="#fff4e0" stroke="#fcd34d" stroke-width="1"/>
+<text class="span-tx" x="35" y="293" fill="#854607" transform="rotate(-90 35 293)">推理写槽</text>
+
+<rect x="22" y="344" width="26" height="96" rx="5" fill="#dff5ec" stroke="#6ee7b7" stroke-width="1"/>
+<text class="span-tx" x="35" y="396" fill="#0d4b40" transform="rotate(-90 35 396)">透传出画</text>
+
+<!-- ==================== TIMESTAMPS t0 -> t7 ==================== -->
+<!-- t0: C -> A -->
+<path d="M170 156 H472" stroke="#2563eb" stroke-width="2.2" fill="none" marker-end="url(#arr-ipc)"/>
+<rect x="178" y="136" width="32" height="19" rx="9" fill="#2563eb"/>
+<text class="t-pill" x="194" y="149">t0</text>
+<text class="step-tx" x="218" y="150">提交用户动作，附唯一 event_id</text>
+
+<!-- t1: A -> S -->
+<path d="M480 192 H782" stroke="#2563eb" stroke-width="2.2" fill="none" marker-end="url(#arr-ipc)"/>
+<rect x="488" y="172" width="32" height="19" rx="9" fill="#2563eb"/>
+<text class="t-pill" x="504" y="185">t1</text>
+<text class="step-tx" x="528" y="186">前端接纳并经 ZMQ 转发 Stage</text>
+
+<!-- t2: S -> W -->
+<path d="M790 228 H1092" stroke="#d97706" stroke-width="2.2" fill="none" marker-end="url(#arr-omni)"/>
+<rect x="798" y="208" width="32" height="19" rx="9" fill="#d97706"/>
+<text class="t-pill" x="814" y="221">t2</text>
+<text class="step-tx" x="838" y="222">记录真正生效的 chunk 块号下发</text>
+
+<!-- t3: Worker GPU Compute Box -->
+<rect x="944" y="248" width="310" height="44" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.5"/>
+<rect x="954" y="260" width="32" height="20" rx="10" fill="#d97706"/>
+<text class="t-pill" x="970" y="274">t3</text>
+<text class="step-tx" x="994" y="268">GPU 推理 + 连续化/YUV 或 NVENC</text>
+<text class="step-sub" x="994" y="284">用 CUDA Event 计时，禁止人为加全局同步</text>
+
+<!-- t4: W -> S -->
+<path d="M1100 318 H798" stroke="#168773" stroke-width="2.2" stroke-dasharray="6,3" fill="none" marker-end="url(#arr-vllm)"/>
+<rect x="1056" y="298" width="32" height="19" rx="9" fill="#168773"/>
+<text class="t-pill" x="1072" y="311">t4</text>
+<text class="step-tx" x="816" y="312">写 SHM / 压缩流并交付 96B 句柄 + 水位</text>
+
+<!-- t5: S -> A -->
+<path d="M790 356 H488" stroke="#168773" stroke-width="2.2" stroke-dasharray="6,3" fill="none" marker-end="url(#arr-vllm)"/>
+<rect x="746" y="336" width="32" height="19" rx="9" fill="#168773"/>
+<text class="t-pill" x="762" y="349">t5</text>
+<text class="step-tx" x="498" y="350">Stage 跳过 unpack 原样透传至封装端</text>
+
+<!-- t6: Frontend Mux / Soft-Encode & Release Box -->
+<rect x="330" y="374" width="302" height="44" rx="8" fill="#dff5ec" stroke="#168773" stroke-width="1.5"/>
+<rect x="340" y="386" width="32" height="20" rx="10" fill="#168773"/>
+<text class="t-pill" x="356" y="400">t6</text>
+<text class="step-tx" x="380" y="394">fMP4 封装（或独立软编池）完成</text>
+<text class="step-sub" x="380" y="410">finally 显式调用 release() 归还槽位</text>
+
+<!-- t7: A -> C -->
+<path d="M480 440 H178" stroke="#168773" stroke-width="2.4" fill="none" marker-end="url(#arr-vllm)"/>
+<rect x="436" y="420" width="32" height="19" rx="9" fill="#0d4b40"/>
+<text class="t-pill" x="452" y="433">t7</text>
+<text class="step-tx" x="192" y="434">客户端收到对应画面（计算 t7 − t0）</text>
+
+<!-- ==================== BOTTOM 3 MEASUREMENT RULES ==================== -->
+<rect x="20" y="472" width="400" height="94" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<text class="rule-hd" x="220" y="497" fill="#15436e">口径 ① · 时钟同源与稳态分位</text>
+<text class="rule-tx" x="220" y="518">跨主机只报各段本地单调时钟，未校时严禁直接相减</text>
+<text class="rule-tx" x="220" y="537">所有稳态数据必须剔除预热块，统一报告 P50/P95/P99/Max</text>
+<text class="rule-tx" x="220" y="555">首块、稳态、尾部 flush 分开统计，不计空片段</text>
+
+<rect x="440" y="472" width="400" height="94" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<text class="rule-hd" x="640" y="497" fill="#854607">口径 ② · 块号追踪与画质对拍</text>
+<text class="rule-tx" x="640" y="518">控制动作与下一生成块可能错位，必须记录实际生效块号</text>
+<text class="rule-tx" x="640" y="537">同步对照 B2 vs B3 及 PyAV ultrafast vs GPU NVENC</text>
+<text class="rule-tx" x="640" y="555">同时验收帧序一致性与编码画质（PSNR / SSIM）</text>
+
+<rect x="860" y="472" width="400" height="94" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<text class="rule-hd" x="1060" y="497" fill="#0d4b40">口径 ③ · 内存与共享区分项上报</text>
+<text class="rule-tx" x="1060" y="518">分项报告进程 RSS / PSS、唯一 /dev/shm 与峰值锁页量</text>
+<text class="rule-tx" x="1060" y="537">额外记录 SHM 溢出回退次数、TTL 代次轮换次数与显存</text>
+<text class="rule-tx" x="1060" y="555">严禁直接相加多进程 RSS 掩盖共享页重复计数</text>
+</svg>

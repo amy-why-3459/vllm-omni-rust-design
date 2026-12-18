@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="516" viewBox="0 0 1280 516" role="img" aria-labelledby="title desc">
+<title id="title">5.2 实例级灰度发布与安全回滚流程</title>
+<desc id="desc">实例级灰度与安全回滚流程图：先通过离线对拍、双向 Schema 黄金字节与差分 fuzzing 准入，再以明确配置启动灰度实例并持续校验正确性、尾延迟与资源指标；通过则按批次扩大灰度，失败则按实例摘流、排空会话并显式 release 句柄、切回纯 Python 重启并核查残余 SHM，绝不在请求中途切协议。</desc>
+<defs>
+  <marker id="arr-vllm" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+    <path fill="#168773" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <marker id="arr-ipc" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+    <path fill="#2563eb" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <marker id="arr-red" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+    <path fill="#dc2626" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <style>
+    text { font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; }
+    .title { font-size: 20px; font-weight: 700; fill: #10263b; text-anchor: middle; }
+    .sub { font-size: 12px; fill: #587084; text-anchor: middle; }
+    .hd-rs { font-size: 12.4px; font-weight: 700; fill: #0d4b40; text-anchor: middle; }
+    .sub-rs { font-size: 10.2px; fill: #25685b; text-anchor: middle; }
+    .hd-omni { font-size: 12.4px; font-weight: 700; fill: #854607; text-anchor: middle; }
+    .sub-omni { font-size: 10.2px; fill: #9c5b14; text-anchor: middle; }
+    .hd-py { font-size: 12.4px; font-weight: 700; fill: #15436e; text-anchor: middle; }
+    .sub-py { font-size: 10.2px; fill: #35638d; text-anchor: middle; }
+    .hd-c { font-size: 12px; font-weight: 700; fill: #991b1b; text-anchor: middle; }
+    .sub-c { font-size: 10px; fill: #9f2d2d; text-anchor: middle; }
+    .edge-tx { font-size: 10.2px; font-weight: 700; text-anchor: middle; }
+    .pill-hd { font-size: 11.4px; font-weight: 700; text-anchor: middle; }
+    .pill-tx { font-size: 10.6px; fill: #334155; text-anchor: middle; }
+  </style>
+</defs>
+
+<rect width="1280" height="516" rx="14" fill="#ffffff"/>
+
+<!-- Title -->
+<text class="title" x="640" y="31">5.2 实例级灰度发布与安全回滚流程</text>
+<text class="sub" x="640" y="51">启动期锁定后端，异常时按实例摘流排空并重启回退，严禁在单条请求中途切换协议</text>
+
+<!-- ==================== TOP ROW: MAIN CANARY HAPPY PATH ==================== -->
+<!-- Step 1: Offline Gate -->
+<rect x="22" y="84" width="232" height="104" rx="11" fill="#e8f3fe" stroke="#2563eb" stroke-width="1.7"/>
+<text class="hd-py" x="138" y="109">1. 离线准入门禁</text>
+<text class="sub-py" x="138" y="130">黄金样本语义对拍</text>
+<text class="sub-py" x="138" y="149">双向 Schema 字段数强校验</text>
+<text class="sub-py" x="138" y="168">确定性种子差分 fuzzing</text>
+
+<path d="M256 136 H290" stroke="#2563eb" stroke-width="2.2" fill="none" marker-end="url(#arr-ipc)"/>
+
+<!-- Step 2: Canary Boot -->
+<rect x="292" y="84" width="222" height="104" rx="11" fill="#fff4e0" stroke="#d97706" stroke-width="1.7"/>
+<text class="hd-omni" x="403" y="109">2. 灰度实例明确启动</text>
+<text class="sub-omni" x="403" y="130">显式配置锁定目标后端</text>
+<text class="sub-omni" x="403" y="149">单进程生命周期不切协议</text>
+<text class="sub-omni" x="403" y="168">注入小比例灰度流量观测</text>
+
+<path d="M516 136 H550" stroke="#2563eb" stroke-width="2.2" fill="none" marker-end="url(#arr-ipc)"/>
+
+<!-- Step 3: Gate Check -->
+<rect x="552" y="78" width="268" height="116" rx="12" fill="#f8fafc" stroke="#168773" stroke-width="2"/>
+<text class="hd-rs" x="686" y="104" style="font-size:13px">3. 线上保护指标判定</text>
+<text class="sub-rs" x="686" y="125">① 音视频正确性 / 零掉音 / 零残留</text>
+<text class="sub-rs" x="686" y="144">② 剔除预热 P50 / P95 / P99 尾延迟</text>
+<text class="sub-rs" x="686" y="163">③ RSS / 唯一 /dev/shm / 代次轮换率</text>
+<text class="sub-rs" x="686" y="182" style="font-weight:600">全部指标达标且零回退？</text>
+
+<!-- Pass Arrow -> Step 4 -->
+<path d="M822 136 H894" stroke="#168773" stroke-width="2.4" fill="none" marker-end="url(#arr-vllm)"/>
+<rect x="832" y="112" width="52" height="20" rx="5" fill="#dff5ec" stroke="#6ee7b7" stroke-width="1"/>
+<text class="edge-tx" x="858" y="126" fill="#0d4b40">通过</text>
+
+<!-- Step 4: Expand Canary -->
+<rect x="896" y="84" width="362" height="104" rx="11" fill="#dff5ec" stroke="#168773" stroke-width="1.8"/>
+<text class="hd-rs" x="1077" y="110" style="font-size:13px">4. 按实例批次扩大灰度 → 全量上线</text>
+<text class="sub-rs" x="1077" y="132">保持多前端协调服务端独立（滚动升级零路由脑裂）</text>
+<text class="sub-rs" x="1077" y="152">每批次复核 24h 长稳与差分日志</text>
+<text class="sub-rs" x="1077" y="171" style="font-weight:600">全量切换后仍保留纯 Python 实例级一键回滚预案</text>
+
+<!-- ==================== BOTTOM ROW: SAFE INSTANCE ROLLBACK TRACK ==================== -->
+<!-- Fail vertical arrow from Step 3 down to Rollback container -->
+<path d="M686 196 V246" stroke="#dc2626" stroke-width="2.4" fill="none" marker-end="url(#arr-red)"/>
+<rect x="614" y="207" width="144" height="22" rx="5" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.1"/>
+<text class="edge-tx" x="686" y="222" fill="#b91c1c">任一指标不达标 → 触发回滚</text>
+
+<rect x="22" y="248" width="1236" height="146" rx="13" fill="#fff5f5" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="6,4"/>
+<text class="hd-c" x="38" y="273" style="text-anchor:start;font-size:12.6px">异常安全回滚路径（按实例粒度的四步无损摘流与清理闭环）</text>
+
+<!-- Rollback 1 -->
+<rect x="40" y="288" width="272" height="88" rx="9" fill="#ffffff" stroke="#f87171" stroke-width="1.4"/>
+<text class="hd-c" x="176" y="313">① 停止分派新会话</text>
+<text class="sub-c" x="176" y="334">协调服务将该灰度实例标为摘流</text>
+<text class="sub-c" x="176" y="353">新请求全部路由至健康稳定实例</text>
+
+<path d="M314 332 H346" stroke="#dc2626" stroke-width="2.1" fill="none" marker-end="url(#arr-red)"/>
+
+<!-- Rollback 2 -->
+<rect x="348" y="288" width="274" height="88" rx="9" fill="#ffffff" stroke="#f87171" stroke-width="1.4"/>
+<text class="hd-c" x="485" y="313">② 排空在途会话并退槽</text>
+<text class="sub-c" x="485" y="334">等待在途流式会话自然结束或安全取消</text>
+<text class="sub-c" x="485" y="353">触发所有 SHM / RDMA 句柄显式 release()</text>
+
+<path d="M624 332 H656" stroke="#dc2626" stroke-width="2.1" fill="none" marker-end="url(#arr-red)"/>
+
+<!-- Rollback 3 -->
+<rect x="658" y="288" width="274" height="88" rx="9" fill="#e8f3fe" stroke="#2563eb" stroke-width="1.5"/>
+<text class="hd-py" x="795" y="313">③ 切回纯 Python 配置重启</text>
+<text class="sub-py" x="795" y="334">切换开关至 =0（锁定已验证 Python 路径）</text>
+<text class="sub-py" x="795" y="353">重新拉起实例并恢复接流</text>
+
+<path d="M934 332 H966" stroke="#2563eb" stroke-width="2.1" fill="none" marker-end="url(#arr-ipc)"/>
+
+<!-- Rollback 4 -->
+<rect x="968" y="288" width="272" height="88" rx="9" fill="#dff5ec" stroke="#168773" stroke-width="1.5"/>
+<text class="hd-rs" x="1104" y="313">④ 核查现场与零残留确认</text>
+<text class="sub-rs" x="1104" y="334">核验 /dev/shm 零孤儿残留段</text>
+<text class="sub-rs" x="1104" y="353">归档错误计数、Schema 拒绝日志与现场</text>
+
+<!-- ==================== BOTTOM GUARDRAIL STRIP ==================== -->
+<rect x="22" y="414" width="396" height="82" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<text class="pill-hd" x="220" y="440" fill="#15436e">护栏 ① · 启动期锁死、不中途切协议</text>
+<text class="pill-tx" x="220" y="462">消除运行中双协议状态不一致与半截包损坏风险</text>
+<text class="pill-tx" x="220" y="480">所有多 Worker / 多副本后端选择严格同构</text>
+
+<rect x="442" y="414" width="396" height="82" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<text class="pill-hd" x="640" y="440" fill="#854607">护栏 ② · 实例级排空、用户无感降级</text>
+<text class="pill-tx" x="640" y="462">只摘除异常灰度实例，不中断其他健康实例服务</text>
+<text class="pill-tx" x="640" y="480">在途会话排空后再重启，避免粗暴断连</text>
+
+<rect x="862" y="414" width="396" height="82" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<text class="pill-hd" x="1060" y="440" fill="#0d4b40">护栏 ③ · 双向 Schema 硬门禁前置</text>
+<text class="pill-tx" x="1060" y="462">CI 强制执行字段数严格相等回归（防 #68343）</text>
+<text class="pill-tx" x="1060" y="480">未知或缺失关键字段在离线阶段即 fail-fast 拦截</text>
+</svg>

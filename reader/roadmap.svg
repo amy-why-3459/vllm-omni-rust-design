@@ -1,0 +1,178 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="670" viewBox="0 0 1280 670" role="img" aria-labelledby="title desc">
+<title id="title">6.1 从 P0 纯 Python / GPU 止损到终极双轨 Rust 架构的门控四阶段演进</title>
+<desc id="desc">四阶段事件门控路线图：P0 纯 Python/GPU 止损与补测基线 → Gate 1 → P1 rust-common 与双轨并行起跑 + NVENC 评估 → Gate 2 上游里程碑门控 → P2 上游合流（全双工、AR/KV 钩子、WorldKV）→ Gate 3 一致性门禁 → P3 通用 Diffusion 调度、连接面与多副本协调器收口达成终态。</desc>
+<defs>
+  <marker id="arr-gate" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+    <path fill="#0f766e" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <style>
+    text { font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; }
+    .title { font-size: 20px; font-weight: 700; fill: #10263b; text-anchor: middle; }
+    .sub { font-size: 12px; fill: #587084; text-anchor: middle; }
+    .ph-num { font-size: 13.4px; font-weight: 700; }
+    .ph-time { font-size: 10.4px; font-weight: 600; text-anchor: end; }
+    .hd-py { font-size: 11.8px; font-weight: 700; fill: #15436e; text-anchor: middle; }
+    .sub-py { font-size: 10px; fill: #35638d; text-anchor: middle; }
+    .hd-omni { font-size: 11.8px; font-weight: 700; fill: #854607; text-anchor: middle; }
+    .sub-omni { font-size: 10px; fill: #9c5b14; text-anchor: middle; }
+    .hd-rs { font-size: 11.8px; font-weight: 700; fill: #0d4b40; text-anchor: middle; }
+    .sub-rs { font-size: 10px; fill: #25685b; text-anchor: middle; }
+    .hd-gray { font-size: 11.6px; font-weight: 700; fill: #334155; text-anchor: middle; }
+    .sub-gray { font-size: 10px; fill: #475569; text-anchor: middle; }
+    .gate-tx { font-size: 9.8px; font-weight: 700; fill: #0f766e; text-anchor: middle; }
+    .foot-hd { font-size: 11.4px; font-weight: 700; text-anchor: middle; }
+    .foot-tx { font-size: 10.6px; fill: #243b50; }
+  </style>
+</defs>
+
+<rect width="1280" height="670" rx="14" fill="#ffffff"/>
+
+<!-- Title -->
+<text class="title" x="640" y="31">6.1 四阶段事件门控（Gate-driven）演进路线图：P0 止损 → P3 终态收口</text>
+<text class="sub" x="640" y="51">以「上游里程碑 + 实测性能/一致性门槛」驱动推进，前一阶段收益未固化或上游未定稿绝不强行铺开重型重写</text>
+
+<!-- ==================== PHASE 0 (x=20..294, w=274) ==================== -->
+<rect x="20" y="74" width="274" height="444" rx="13" fill="#f0f7ff" stroke="#2563eb" stroke-width="1.8"/>
+<text class="ph-num" x="34" y="99" fill="#15436e">P0 · 纯 Python/GPU 止损</text>
+<text class="ph-time" x="280" y="99" fill="#2563eb">2–3 周</text>
+
+<rect x="34" y="114" width="246" height="86" rx="8" fill="#ffffff" stroke="#93c5fd" stroke-width="1.3"/>
+<text class="hd-py" x="157" y="135">视频：立刻拿 12.7× 收益</text>
+<text class="sub-py" x="157" y="154">GPU 补 .contiguous() 去交织</text>
+<text class="sub-py" x="157" y="171">B2 96B 透传 (默认) / 可选 B3</text>
+<text class="sub-py" x="157" y="188">显式 release() + ultrafast 预设</text>
+
+<rect x="34" y="210" width="246" height="86" rx="8" fill="#ffffff" stroke="#93c5fd" stroke-width="1.3"/>
+<text class="hd-py" x="157" y="231">语音：止损 + 补测基线</text>
+<text class="sub-py" x="157" y="250">连续流 FIR 缓存消 2652 LSB</text>
+<text class="sub-py" x="157" y="267">journal 去重 + orjson/uvloop</text>
+<text class="sub-py" x="157" y="284">轻量 spawn 协调器摆脱 fork</text>
+
+<rect x="34" y="306" width="246" height="84" rx="8" fill="#ffffff" stroke="#93c5fd" stroke-width="1.3"/>
+<text class="hd-py" x="157" y="327">离线：大张量 &amp; 权重校验</text>
+<text class="sub-py" x="157" y="346">400 MiB 走 8T copy_ (17.7×)</text>
+<text class="sub-py" x="157" y="363">10 行线程池 SHA-256 (8.43GB/s)</text>
+<text class="sub-py" x="157" y="380" style="font-weight:600">权重校验默认长期保留 Python</text>
+
+<rect x="34" y="400" width="246" height="102" rx="8" fill="#e8f3fe" stroke="#2563eb" stroke-width="1.3"/>
+<text class="hd-py" x="157" y="421">前置解耦与回归门禁</text>
+<text class="sub-py" x="157" y="440">清理 fast_allocate monkey-patch</text>
+<text class="sub-py" x="157" y="457">补齐 WorldKV 长时 CPU Profile</text>
+<text class="sub-py" x="157" y="474">落地 #72769 auto 三入口回归</text>
+<text class="sub-py" x="157" y="492" style="font-weight:600">确立对比基线 B（性能准入门槛）</text>
+
+<!-- ==================== GATE 1 ==================== -->
+<path d="M296 296 H340" stroke="#0f766e" stroke-width="2.4" fill="none" marker-end="url(#arr-gate)"/>
+<rect x="298" y="246" width="40" height="44" rx="6" fill="#ecfdf5" stroke="#10b981" stroke-width="1.2"/>
+<text class="gate-tx" x="318" y="264">G1</text>
+<text class="gate-tx" x="318" y="280" style="font-weight:500">基线</text>
+
+<!-- ==================== PHASE 1 (x=342..618, w=276) ==================== -->
+<rect x="342" y="74" width="276" height="444" rx="13" fill="#fffaf0" stroke="#d97706" stroke-width="1.8"/>
+<text class="ph-num" x="356" y="99" fill="#854607">P1 · 双轨并行起跑</text>
+<text class="ph-time" x="604" y="99" fill="#d97706">3–4 周</text>
+
+<rect x="356" y="114" width="248" height="118" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.4"/>
+<text class="hd-omni" x="480" y="135">1A · rust-common + 轨道 B</text>
+<text class="sub-omni" x="480" y="155">建 rust-common/ 与 rust-native/</text>
+<text class="sub-omni" x="480" y="173">交付 omni-audio-core + -py</text>
+<text class="sub-omni" x="480" y="191">实测 6.3–13.8× · 误差 ≤1 LSB</text>
+<text class="sub-omni" x="480" y="210">打通 maturin / abi3 / no-GIL 回退</text>
+
+<rect x="356" y="244" width="248" height="122" rx="8" fill="#dff5ec" stroke="#168773" stroke-width="1.4"/>
+<text class="hd-rs" x="480" y="265">1B · 轨道 A 前移（先导原型）</text>
+<text class="sub-rs" x="480" y="285">建 rust-frontend/ 锁上游 tag</text>
+<text class="sub-rs" x="480" y="303">落地 omni-wire-schema (96B 句柄)</text>
+<text class="sub-rs" x="480" y="321">基于 #43774 跑通 vllm-omni-rs</text>
+<text class="sub-rs" x="480" y="339">先承接单阶段多模态与离线薄路由</text>
+<text class="sub-rs" x="480" y="356">验证 --dry-run / 密钥 fd / 信号</text>
+
+<rect x="356" y="378" width="248" height="124" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4"/>
+<text class="hd-gray" x="480" y="400">硬件 PoC · GPU 侧 NVENC 评估</text>
+<text class="sub-gray" x="480" y="420">有卡：显存 RGB→NV12+NVENC</text>
+<text class="sub-gray" x="480" y="438">对比 B2+ultrafast 延迟与画质</text>
+<text class="sub-gray" x="480" y="456">摸清并发 NVENC 会话硬件配额</text>
+<text class="sub-gray" x="480" y="476" style="font-weight:600">无硬编卡验证 GPU YUV420p+软编池</text>
+
+<!-- ==================== GATE 2 ==================== -->
+<path d="M620 296 H664" stroke="#0f766e" stroke-width="2.4" fill="none" marker-end="url(#arr-gate)"/>
+<rect x="622" y="240" width="40" height="50" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+<text class="gate-tx" x="642" y="258" fill="#854607">G2</text>
+<text class="gate-tx" x="642" y="273" fill="#854607" style="font-weight:500">上游</text>
+<text class="gate-tx" x="642" y="285" fill="#854607" style="font-weight:500">门控</text>
+
+<!-- ==================== PHASE 2 (x=666..942, w=276) ==================== -->
+<rect x="666" y="74" width="276" height="444" rx="13" fill="#fffaf0" stroke="#d97706" stroke-width="1.8"/>
+<text class="ph-num" x="680" y="99" fill="#854607">P2 · 上游门控合流</text>
+<text class="ph-time" x="928" y="99" fill="#d97706">4–6 周</text>
+
+<rect x="680" y="114" width="248" height="122" rx="8" fill="#dff5ec" stroke="#168773" stroke-width="1.4"/>
+<text class="hd-rs" x="804" y="135">轨道 A 合流全双工与编排</text>
+<text class="sub-rs" x="804" y="154">待 #74449 / #53452 定稿合入</text>
+<text class="sub-rs" x="804" y="172">迁入全双工 WS + omni-orchestrator</text>
+<text class="sub-rs" x="804" y="190">音频核进阻塞池（撤掉 PyO3 壳）</text>
+<text class="sub-rs" x="804" y="208">纯 Rust fMP4（绝不链 C 软编）</text>
+<text class="sub-rs" x="804" y="225" style="font-weight:600">上游延期时 P1+Python 平稳兜底</text>
+
+<rect x="680" y="248" width="248" height="122" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.4"/>
+<text class="hd-omni" x="804" y="269">轨道 B · AR/KV + WorldKV</text>
+<text class="sub-omni" x="804" y="288">经公开钩子复用 #66862 / #72882</text>
+<text class="sub-omni" x="804" y="306">严禁双链 .so 规避 ABI 冲突</text>
+<text class="sub-omni" x="804" y="324">Profile 过关后交付 omni-worldkv</text>
+<text class="sub-omni" x="804" y="342">CUDA Event 延迟回收 + 差分 fuzzing</text>
+<text class="sub-omni" x="804" y="359">确保逐位等价（bitwise parity）</text>
+
+<rect x="680" y="382" width="248" height="120" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4"/>
+<text class="hd-gray" x="804" y="404">视频编码生产化分流落地</text>
+<text class="sub-gray" x="804" y="424">有 NVENC 卡：GPU 显存硬编直推</text>
+<text class="sub-gray" x="804" y="442">无 NVENC 卡：GPU YUV420p</text>
+<text class="sub-gray" x="804" y="460">+ 独立软编子进程池 UDS 隔离</text>
+<text class="sub-gray" x="804" y="482" style="font-weight:600">Egress 读端与位图/TTL 自愈上线</text>
+
+<!-- ==================== GATE 3 ==================== -->
+<path d="M944 296 H988" stroke="#0f766e" stroke-width="2.4" fill="none" marker-end="url(#arr-gate)"/>
+<rect x="946" y="240" width="40" height="50" rx="6" fill="#ecfdf5" stroke="#168773" stroke-width="1.2"/>
+<text class="gate-tx" x="966" y="258">G3</text>
+<text class="gate-tx" x="966" y="273" style="font-weight:500">一致</text>
+<text class="gate-tx" x="966" y="285" style="font-weight:500">门禁</text>
+
+<!-- ==================== PHASE 3 (x=990..1260, w=270) ==================== -->
+<rect x="990" y="74" width="270" height="444" rx="13" fill="#f2fbf7" stroke="#168773" stroke-width="2"/>
+<text class="ph-num" x="1004" y="99" fill="#0d4b40">P3 · 一致性门禁收口</text>
+<text class="ph-time" x="1246" y="99" fill="#168773">4–6 周</text>
+
+<rect x="1004" y="114" width="242" height="94" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.4"/>
+<text class="hd-omni" x="1125" y="135">Diffusion 通用调度核</text>
+<text class="sub-omni" x="1125" y="154">omni-diffusion-scheduler 下沉</text>
+<text class="sub-omni" x="1125" y="172">热槽 / Tick 微批 / CFG·SP 透传</text>
+<text class="sub-omni" x="1125" y="191" style="font-weight:600">Cache-DiT / TeaCache 永久留 Py</text>
+
+<rect x="1004" y="218" width="242" height="94" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.4"/>
+<text class="hd-omni" x="1125" y="239">跨阶段连接控制面统一</text>
+<text class="sub-omni" x="1125" y="258">omni-stage-connector 收口双轨</text>
+<text class="sub-omni" x="1125" y="276">同机 Egress 写端 + 跨机 RDMA</text>
+<text class="sub-omni" x="1125" y="295">RdmaTransferLease + AckRelease</text>
+
+<rect x="1004" y="322" width="242" height="84" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.4"/>
+<text class="hd-omni" x="1125" y="343">多副本独立协调器</text>
+<text class="sub-omni" x="1125" y="362">omni-coordinator 服务端独立部署</text>
+<text class="sub-omni" x="1125" y="380">前端 ArcSwap 订阅 · 滚动升级零脑裂</text>
+
+<rect x="1004" y="416" width="242" height="86" rx="8" fill="#dff5ec" stroke="#168773" stroke-width="1.8"/>
+<text class="hd-rs" x="1125" y="438" style="font-size:12.4px">终极目标架构达成</text>
+<text class="sub-rs" x="1125" y="458">3 类物理进程清晰切分 · 双栈零漂移</text>
+<text class="sub-rs" x="1125" y="476">模型层与权重校验长期留 Python</text>
+<text class="sub-rs" x="1125" y="492" style="font-weight:600">全套 CI 门禁与实例级灰度闭环</text>
+
+<!-- ==================== BOTTOM GATE CRITERIA STRIP ==================== -->
+<rect x="20" y="536" width="1240" height="114" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.3"/>
+<text class="hd-gray" x="36" y="560" style="text-anchor:start;font-size:12.6px;fill:#10263b">双轨立项准入与阶段退出门禁（杜绝“为迁 Rust 而迁”）</text>
+
+<rect x="36" y="572" width="142" height="24" rx="12" fill="#fff4e0" stroke="#d97706" stroke-width="1.1"/>
+<text class="foot-hd" x="107" y="588" fill="#854607">性能驱动门禁</text>
+<text class="foot-tx" x="190" y="588">适用：音频核、全双工前端、WorldKV。须在基线 B 实测证明瓶颈超阈值且 B→C 达预设最小有效收益，否则保留 B。</text>
+
+<rect x="36" y="608" width="142" height="24" rx="12" fill="#dff5ec" stroke="#168773" stroke-width="1.1"/>
+<text class="foot-hd" x="107" y="624" fill="#0d4b40">一致性 / 维护门禁</text>
+<text class="foot-tx" x="190" y="624">适用：P3 通用 Diffusion 调度、连接面、协调器。须证明消除跨语言胶水带来净减负，且尾延迟、内存、算法迭代敏捷度零回退。</text>
+</svg>
