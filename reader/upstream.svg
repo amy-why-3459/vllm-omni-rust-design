@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="620" viewBox="0 0 1280 620" role="img" aria-labelledby="title desc">
-<title id="title">上游 vLLM 双轨 Rust 架构：除 Worker / Model Runner 外趋向全 Rust（2026-12-16）</title>
-<desc id="desc">与图 6 完全同构的上游 vLLM 双轨架构：左列为轨道 A 已合入的 Rust 前端子进程（含进行中的单端口与实时扩展 PR/RFC），右列上方为轨道 B 进行中的 Rust EngineCore / Scheduler (#66862) 与 vllm-kv-cache (#72882) 内核及过渡期 Python SHM PR，右列下方为永久保留 Python 的 Worker 与 Model Runner 及原生设备库。</desc>
+<title id="title">上游 vLLM 双轨 Rust 架构：前端已默认化，后端评审中，Worker / Model Runner 永久留 Python（2026-12-17）</title>
+<desc id="desc">与图 6 严格对称的上游 vLLM 双轨架构：左列为轨道 A 已合入的 Rust 前端子进程（含进行中的托管前端扩展 PR/RFC），右列上方为 EngineCore 进程内评审中的 Rust 调度 (#66862, 5.2×) 与 vllm-kv-cache (#72882, 11.3–44.3×) 内核（保留 Python loop / MultiprocExecutor），右列下方为独立/共进程且永久保留 Python 的 Worker &amp; Model Runner (MRV2) 及原生设备库。</desc>
 <defs>
   <marker id="arr-gray" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
     <path fill="#536b80" d="M0 0L7 3.5L0 7Z"/>
@@ -35,8 +35,8 @@
 <rect width="1280" height="620" rx="14" fill="#ffffff"/>
 
 <!-- Title -->
-<text class="title" x="640" y="33">上游 vLLM 双轨 Rust 架构：除 Worker / Model Runner 外趋向全 Rust（2026-12-16）</text>
-<text class="sub" x="640" y="53">左列 = 轨道 A 上游 Rust 前端子进程 · 右列 = 轨道 B Rust EngineCore / 调度 / KV 内核 + Python Worker / Model Runner</text>
+<text class="title" x="640" y="33">上游 vLLM 双轨 Rust 架构：前端已默认化 · 后端内核评审中 · Worker 永久留 Python</text>
+<text class="sub" x="640" y="53">左列 = 轨道 A Rust 前端子进程 · 右列上方 = EngineCore 进程（轨道 B 内核 + Python Executor）· 右列下方 = 独立/共进程 Python Worker</text>
 
 <!-- ==================== TOP ROW (1:1 MIRROR OF OVERALL.SVG) ==================== -->
 <!-- Top Left: Thin Python Launcher -->
@@ -46,8 +46,8 @@
 
 <!-- Top Right: Downstream Single-Port Extension Entry -->
 <rect x="692" y="70" width="560" height="56" rx="10" fill="#fff4e0" stroke="#d97706" stroke-width="1.7" stroke-dasharray="6,3"/>
-<text class="m-wip-hd" x="972" y="93">下游单端口编译扩展入口（vLLM-Omni 接入面 · 进行中）</text>
-<text class="m-wip-sub" x="972" y="112">run_with_frontend_extension (#74422) · 单端口单二进制 RFC (#74449)</text>
+<text class="m-wip-hd" x="972" y="93">下游单端口编译扩展入口（托管前端子进程 · 评审中）</text>
+<text class="m-wip-sub" x="972" y="112">run_with_frontend_extension (#74422) · 单端口 RFC (#74449，supervised worker 指前端子进程)</text>
 
 <!-- Top Arrows -->
 <path d="M308 126 V152" stroke="#536b80" stroke-width="1.8" fill="none" marker-end="url(#arr-gray)"/>
@@ -100,8 +100,8 @@
 <!-- L5: Reusable Data-Plane Row -->
 <rect x="44" y="464" width="302" height="70" rx="8" fill="#d4f3e7" stroke="#0f766e" stroke-width="1.7"/>
 <text class="m-rs-hd" x="195" y="486">vllm-shm-object-storage</text>
-<text class="m-rs-sub" x="195" y="505">单写多读环形 SHM · 4B reader_count · HMAC</text>
-<text class="m-rs-sub" x="195" y="522">满池自动回退内联 · Omni 可直接对齐复用</text>
+<text class="m-rs-sub" x="195" y="505">Ingress 单写多读环形 SHM（前端写 → 后端读）</text>
+<text class="m-rs-sub" x="195" y="522">4B reader_count · HMAC · 满池回退内联</text>
 
 <rect x="356" y="464" width="216" height="70" rx="8" fill="#d4f3e7" stroke="#0f766e" stroke-width="1.7"/>
 <text class="m-rs-hd" x="464" y="493">vllm-mm-cache</text>
@@ -118,23 +118,23 @@
 
 <!-- ==================== RIGHT DOMAIN: TRACK B RUST CORE ON TOP + PYTHON WORKER/RUNNER AT BOTTOM ==================== -->
 <rect x="692" y="156" width="560" height="392" rx="12" fill="#f6faff" stroke="#9cc0e2" stroke-width="1.5"/>
-<text class="grp-hd" x="708" y="179" fill="#15436e">后端推理执行域（轨道 B Rust 控制内核 + Python 执行层）</text>
+<text class="grp-hd" x="708" y="179" fill="#15436e">后端执行域（EngineCore 进程 + 独立/共进程 Worker）</text>
 <text class="grp-sub" x="1084" y="179">与轨道 A 物理隔离</text>
 
 <!-- Track B Rust EngineCore / Scheduler / KV Container (ON TOP!) -->
 <rect x="708" y="190" width="528" height="222" rx="10" fill="#fffcf5" stroke="#d97706" stroke-width="1.5" stroke-dasharray="6,3"/>
-<text class="grp-hd" x="722" y="210" fill="#854607" style="font-size:12.6px">轨道 B · 进程内纯 Rust EngineCore / 调度 / KV 内核（纯核 + 薄 PyO3 · unwind）</text>
+<text class="grp-hd" x="722" y="210" fill="#854607" style="font-size:11.6px">EngineCore 进程 · 轨道 B 调度/KV 内核（unwind）+ Python Executor</text>
 
 <!-- R1: rust_core (Rust EngineCore & Scheduler, PR #66862) -->
 <rect x="722" y="219" width="500" height="60" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.5" stroke-dasharray="5,3"/>
-<text class="m-wip-hd" x="972" y="239">rust_core（Rust EngineCore &amp; Scheduler · PR #66862 进行中）</text>
-<text class="m-wip-sub" x="972" y="256">连续批处理调度器 · 请求队列 · KV 连接器控制 · 与 Python 逐位等价 (bitwise parity)</text>
-<text class="m-wip-sub" x="972" y="271">纯 Rust 核不依赖 libpython · 单主所有权 · 替代早期 #40459 碎片 FFI</text>
+<text class="m-wip-hd" x="972" y="239">rust_core（Rust EngineCore &amp; Scheduler · PR #66862 Draft 评审中）</text>
+<text class="m-wip-sub" x="972" y="256">1024 并发 decode 步 8.97 → 1.71 ms (5.2×) · 保留 Python loop / Executor</text>
+<text class="m-wip-sub" x="972" y="271">纯 Rust 核不依赖 libpython · 逐位等价 · 明确不重写 GPU Worker / Runner</text>
 
 <!-- R2: vllm-kv-cache + vllm-kv-cache-py (RFC #72875 / PR #72882) -->
 <rect x="722" y="287" width="500" height="60" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.5" stroke-dasharray="5,3"/>
-<text class="m-wip-hd" x="972" y="307">vllm-kv-cache + vllm-kv-cache-py（RFC #72875 / PR #72882 进行中）</text>
-<text class="m-wip-sub" x="972" y="324">整层下沉 KVCacheManager · 同算法实测 8.97 ms → 1.71 ms (5.2×)</text>
+<text class="m-wip-hd" x="972" y="307">vllm-kv-cache + vllm-kv-cache-py（RFC #72875 / PR #72882 评审中）</text>
+<text class="m-wip-sub" x="972" y="324">整层下沉 KVCacheManager · CPU 微基准 11.3–44.3× · P99 ITL -54.7%</text>
 <text class="m-wip-sub" x="972" y="339">Python 零镜像状态 · 零 PyObject 引用 · 确定性种子差分 fuzzing</text>
 
 <!-- R3: Python SHM Evolution PRs (3 compact dashed-blue cards) -->
@@ -150,14 +150,14 @@
 <text class="m-py-hd" x="1142" y="375" style="font-size:11.6px">按需 SHM 溢出</text>
 <text class="m-py-sub" x="1142" y="393" style="font-size:10px">#73430（防槽膨胀）</text>
 
-<!-- Boundary Arrow: Rust Core -> Python Worker / Model Runner -->
-<path d="M972 412 V432" stroke="#536b80" stroke-width="1.8" fill="none" marker-end="url(#arr-gray)"/>
-<text class="m-py-sub" x="1102" y="427">薄 PyO3 / 指令 + SHM 句柄（释放 GIL）</text>
+<!-- Boundary Arrow: EngineCore -> Worker Process -->
+<path d="M760 412 V432" stroke="#536b80" stroke-width="1.8" fill="none" marker-end="url(#arr-gray)"/>
+<text class="m-py-sub" x="776" y="427" style="text-anchor:start">单卡同进程 / 多卡 MultiprocExecutor IPC 下发 SchedulerOutput</text>
 
 <!-- Bottom: Python Worker & Model Runner (EXACT SAME POSITION AS OVERALL.SVG!) -->
 <rect x="708" y="436" width="528" height="56" rx="8" fill="#e8f3fe" stroke="#2563eb" stroke-width="1.8"/>
-<text class="m-py-hd" x="972" y="459">Python Worker &amp; Model Runner（永久保留 Python 的核心执行层）</text>
-<text class="m-py-sub" x="972" y="479">模型前向与采样 · 输入张量组装 · Pinned DMA · 异步输出与设备事件流</text>
+<text class="m-py-hd" x="972" y="459">Python Worker &amp; Model Runner（MRV2 · 永久保留 Python，不向 Rust 重写）</text>
+<text class="m-py-sub" x="972" y="479">int32 数组扁平化 (#63439) · 模型前向与采样 · Pinned DMA · 异步设备事件流</text>
 
 <!-- Bottom: Native Device Runtime Strip (EXACT SAME POSITION AS OVERALL.SVG!) -->
 <rect x="708" y="498" width="528" height="38" rx="8" fill="#eef2f6" stroke="#64748b" stroke-width="1.3"/>

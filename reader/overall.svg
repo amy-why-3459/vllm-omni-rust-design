@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="620" viewBox="0 0 1280 620" role="img" aria-labelledby="title desc">
-<title id="title">vLLM-Omni 终极目标架构：除 Worker / Model Runner 外全 Rust（与主仓对齐）</title>
-<desc id="desc">与上游 vLLM 终态保持一致的物理双轨全 Rust 架构：左列为全 Rust 前端与多阶段编排进程（轨道 A，vllm-omni-rs，复用上游 vllm-cmd/server/chat/text/llm/client/shm/mm-cache，新增 omni-api-routes、omni-media-pipeline、omni-orchestrator、omni-wire-schema）；右列为全 Rust EngineCore / 统一调度 / KV / 连接控制面（轨道 B，复用上游 AR Scheduler #66862 与 vllm-kv-cache #72882，新增 omni-diffusion-scheduler、omni-worldkv、omni-stage-connector）驱动底部的 Python Worker 与 Model Runner（唯一永久保留 Python 的核心执行层）。</desc>
+<title id="title">vLLM-Omni 终极目标架构：前端单端口 + Stage/EngineCore 控制面 + 独立/多卡 Python Worker</title>
+<desc id="desc">按物理进程清晰切分的双轨 Rust + rust-common 共享纯库架构：左列为轨道 A 全 Rust 单端口前端与编排进程（vllm-omni-rs，不链接重型 C 视频软编，多副本前端配独立协调服务端 + 嵌入式只读订阅端）；右列上方为 Stage/EngineCore 进程内的轨道 B 调度与 KV 控制面（AR 经公开钩子复用 #66862 5.2× 与 #72882 11.3–44.3×，不双链 .so；Diffusion 通用核下沉、Cache 策略留钩子；WorldKV 含 CUDA Event 延迟回收），右列下方为 Worker 进程（omni-stage-connector Egress SHM 写端/RDMA 租约 + Python Worker &amp; Model Runner + 优先 GPU NVENC 直编）。</desc>
 <defs>
   <marker id="arr-gray" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
     <path fill="#536b80" d="M0 0L7 3.5L0 7Z"/>
@@ -35,8 +35,8 @@
 <rect width="1280" height="620" rx="14" fill="#ffffff"/>
 
 <!-- Title -->
-<text class="title" x="640" y="33">vLLM-Omni 终极目标架构：除 Worker / Model Runner 外全 Rust（与主仓对齐）</text>
-<text class="sub" x="640" y="53">左列 = 轨道 A 全 Rust 前端与多阶段编排进程 · 右列 = 轨道 B 全 Rust 调度/KV/连接内核 + Python Worker / Model Runner</text>
+<text class="title" x="640" y="33">vLLM-Omni 终极目标架构：前端单端口 + Stage/EngineCore 控制面 + Python Worker</text>
+<text class="sub" x="640" y="53">左列 = 轨道 A 前端编排（abort · 无 C 软编）· 右列上方 = Stage 进程（unwind · 调度/KV）· 右列下方 = Worker 进程（Egress 写端 + 模型）</text>
 
 <!-- ==================== TOP ROW (1:1 ALIGNED WITH UPSTREAM.SVG) ==================== -->
 <!-- Top Left: Thin Python Launcher -->
@@ -78,7 +78,7 @@
 
 <rect x="306" y="260" width="266" height="54" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.6"/>
 <text class="m-omni-hd" x="439" y="282">[Omni 新增] omni-media-pipeline</text>
-<text class="m-omni-sub" x="439" y="301">SIMD 融合音频 (6.3–13.8×) · fMP4 / PCM</text>
+<text class="m-omni-sub" x="439" y="301">音频 SIMD(独立阻塞池) · 轻量 fMP4(无 C 软编)</text>
 
 <path d="M170 314 V326" stroke="#147a67" stroke-width="1.5" fill="none" marker-end="url(#arr-rs)"/>
 <path d="M439 314 V326" stroke="#c26a0a" stroke-width="1.5" fill="none" marker-end="url(#arr-omni)"/>
@@ -89,8 +89,8 @@
 <text class="m-rs-sub" x="154" y="370">分词 / 反分词 · #53454 流式会话</text>
 
 <rect x="274" y="328" width="298" height="56" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.6"/>
-<text class="m-omni-hd" x="423" y="351" style="font-size:12.2px">[Omni 新增] omni-orchestrator + coordinator</text>
-<text class="m-omni-sub" x="423" y="370">Multi-Stage DAG · 全双工原子打断 · 集群协调</text>
+<text class="m-omni-hd" x="423" y="351" style="font-size:11.4px">[Omni 新增] omni-orchestrator + coord-client</text>
+<text class="m-omni-sub" x="423" y="370">Multi-Stage DAG · 原子打断 · 多副本独立协调防脑裂</text>
 
 <path d="M154 384 V396" stroke="#147a67" stroke-width="1.5" fill="none" marker-end="url(#arr-rs)"/>
 <path d="M423 384 V396" stroke="#c26a0a" stroke-width="1.5" fill="none" marker-end="url(#arr-omni)"/>
@@ -101,14 +101,14 @@
 <text class="m-rs-sub" x="181" y="439">纯 Rust zeromq 0.7 + Msgpack 控制面</text>
 
 <rect x="328" y="398" width="244" height="52" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.6"/>
-<text class="m-omni-hd" x="450" y="420">[Omni 新增] omni-wire-schema</text>
-<text class="m-omni-sub" x="450" y="439">多阶段帧 + 64B 句柄校验 (防 #68343)</text>
+<text class="m-omni-hd" x="450" y="420">[rust-common] omni-wire-schema</text>
+<text class="m-omni-sub" x="450" y="439">多阶段帧 + 96B 定长句柄 (防 #68343)</text>
 
 <!-- L5: Shared Memory & Multimodal Host Cache (Data Plane) -->
 <rect x="44" y="464" width="302" height="70" rx="8" fill="#d4f3e7" stroke="#0f766e" stroke-width="1.7"/>
-<text class="m-rs-hd" x="195" y="486">[复用+扩展] vllm-shm-object-storage</text>
-<text class="m-rs-sub" x="195" y="505">单写多读环形 SHM · 4B reader_count · HMAC</text>
-<text class="m-rs-sub" x="195" y="522">Omni 扩展：跨两跳零拷贝句柄透传 + 大载荷溢出</text>
+<text class="m-rs-hd" x="195" y="486" style="font-size:11.6px">[复用+双向] vllm-shm + omni-shm-protocol</text>
+<text class="m-rs-sub" x="195" y="505">Ingress 写 / Egress 读 · 位图回收 + TTL 代次轮换</text>
+<text class="m-rs-sub" x="195" y="522">rust-common 单源协议 · 按需溢出 + 孤儿 sweeper</text>
 
 <rect x="356" y="464" width="216" height="70" rx="8" fill="#d4f3e7" stroke="#0f766e" stroke-width="1.7"/>
 <text class="m-rs-hd" x="464" y="493">[复用] vllm-mm-cache</text>
@@ -116,61 +116,65 @@
 
 <!-- ==================== CENTER IPC BRIDGE ==================== -->
 <path d="M590 424 H688" stroke="#536b80" stroke-width="2" fill="none" marker-start="url(#arr-gray-bi)" marker-end="url(#arr-gray)"/>
-<rect x="600" y="388" width="80" height="28" rx="5" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
-<text class="bus-tx" x="640" y="406" fill="#1e3a5f">ZMQ + 句柄</text>
+<rect x="595" y="388" width="90" height="28" rx="5" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
+<text class="bus-tx" x="640" y="406" fill="#1e3a5f">ZMQ+96B句柄</text>
 
 <path d="M590 499 H688" stroke="#147a67" stroke-width="2" stroke-dasharray="5,3" fill="none" marker-start="url(#arr-rs)" marker-end="url(#arr-rs)"/>
 <rect x="600" y="463" width="80" height="28" rx="5" fill="#e3f6ef" stroke="#168773" stroke-width="1"/>
-<text class="bus-tx" x="640" y="481" fill="#0d4b40">跨跳 SHM</text>
+<text class="bus-tx" x="640" y="481" fill="#0d4b40">双向 SHM</text>
 
-<!-- ==================== RIGHT DOMAIN: BACKEND RUST CORE + PYTHON WORKER/RUNNER ==================== -->
+<!-- ==================== RIGHT DOMAIN: STAGE/ENGINECORE PROCESS + WORKER PROCESS ==================== -->
 <rect x="692" y="156" width="560" height="392" rx="12" fill="#f6faff" stroke="#9cc0e2" stroke-width="1.5"/>
-<text class="grp-hd" x="708" y="179" fill="#15436e">后端多阶段执行域（全 Rust 控制内核 + Python 执行层）</text>
-<text class="grp-sub" x="1088" y="179">除 Worker/Runner 全 Rust</text>
+<text class="grp-hd" x="708" y="179" fill="#15436e">后端执行域（Stage 进程 + 独立/多卡 Worker 进程）</text>
+<text class="grp-sub" x="1236" y="179" style="text-anchor:end">物理进程边界清晰</text>
 
-<!-- Track B Full-Rust Backend Control Kernel Container -->
-<rect x="708" y="190" width="528" height="222" rx="10" fill="#fffcf5" stroke="#d97706" stroke-width="1.5"/>
-<text class="grp-hd" x="722" y="210" fill="#854607" style="font-size:12.6px">轨道 B · 全 Rust EngineCore / 统一调度 / KV 与连接控制面（纯核 + 薄 PyO3 · unwind）</text>
+<!-- Stage / EngineCore Process Container -->
+<rect x="708" y="190" width="528" height="164" rx="10" fill="#fffcf5" stroke="#d97706" stroke-width="1.5"/>
+<text class="grp-hd" x="722" y="210" fill="#854607" style="font-size:11.6px">Stage / EngineCore 进程 · 轨道 B 调度/KV 内核（unwind）+ Python Executor</text>
 
 <!-- R1: Unified Rust Schedulers (AR Reused Upstream + Diffusion Omni New) -->
-<rect x="722" y="219" width="246" height="60" rx="8" fill="#ecfaf5" stroke="#168773" stroke-width="1.6" stroke-dasharray="5,3"/>
-<text class="m-rs-hd" x="845" y="239">[复用上游] Rust AR Scheduler</text>
-<text class="m-rs-sub" x="845" y="256">对齐 #66862 rust_core 调度底座</text>
-<text class="m-rs-sub" x="845" y="271">去继承化适配 · 注入 Omni 多模态扩展</text>
+<rect x="722" y="218" width="246" height="60" rx="8" fill="#ecfaf5" stroke="#168773" stroke-width="1.6" stroke-dasharray="5,3"/>
+<text class="m-rs-hd" x="845" y="238" style="font-size:11.8px">[钩子复用] Rust AR Scheduler</text>
+<text class="m-rs-sub" x="845" y="255">对齐 #66862 (5.2×) · 公开钩子不双链 .so</text>
+<text class="m-rs-sub" x="845" y="270">去继承化适配 · 注入 Omni 多模态扩展</text>
 
-<rect x="978" y="219" width="244" height="60" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.6"/>
-<text class="m-omni-hd" x="1100" y="239">[Omni 新增] omni-diffusion-scheduler</text>
-<text class="m-omni-sub" x="1100" y="256">统一 Rust 调度 · Stepwise / Tick / 离线</text>
-<text class="m-omni-sub" x="1100" y="271">CFG/SP 协调 · 热槽隔离 · 64B 句柄透传</text>
+<rect x="978" y="218" width="244" height="60" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.6"/>
+<text class="m-omni-hd" x="1100" y="238" style="font-size:11.2px">[Omni 新增] omni-diffusion-scheduler</text>
+<text class="m-omni-sub" x="1100" y="255">通用队列/热槽/CFG·SP · 96B 句柄透传</text>
+<text class="m-omni-sub" x="1100" y="270">Cache-DiT/TeaCache 策略保留 Python 钩子</text>
 
 <!-- R2: Unified Rust KV & WorldKV -->
-<rect x="722" y="287" width="246" height="60" rx="8" fill="#ecfaf5" stroke="#168773" stroke-width="1.6" stroke-dasharray="5,3"/>
-<text class="m-rs-hd" x="845" y="307">[复用上游] vllm-kv-cache</text>
-<text class="m-rs-sub" x="845" y="324">对齐 #72882 · 离散前缀缓存 (5.2×)</text>
-<text class="m-rs-sub" x="845" y="339">单主零镜像 · 差分 fuzzing · 替代 prefix_cache</text>
+<rect x="722" y="285" width="246" height="60" rx="8" fill="#ecfaf5" stroke="#168773" stroke-width="1.6" stroke-dasharray="5,3"/>
+<text class="m-rs-hd" x="845" y="305" style="font-size:11.8px">[钩子复用] vllm-kv-cache</text>
+<text class="m-rs-sub" x="845" y="322">对齐 #72882 · 离散前缀缓存 (11.3–44.3×)</text>
+<text class="m-rs-sub" x="845" y="337">单主零镜像 · 差分 fuzzing · 替代 prefix_cache</text>
 
-<rect x="978" y="287" width="244" height="60" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.6"/>
-<text class="m-omni-hd" x="1100" y="307">[Omni 新增] omni-worldkv</text>
-<text class="m-omni-sub" x="1100" y="324">连续相机位姿检索 · Rewind 回滚</text>
-<text class="m-omni-sub" x="1100" y="339">长时世界记忆槽 · 与 PrefixCache 解耦</text>
+<rect x="978" y="285" width="244" height="60" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.6"/>
+<text class="m-omni-hd" x="1100" y="305" style="font-size:11.8px">[Omni 新增] omni-worldkv</text>
+<text class="m-omni-sub" x="1100" y="322">6-DoF 位姿检索 · Rewind（先过 Profile）</text>
+<text class="m-omni-sub" x="1100" y="337">CUDA Event 延迟回收 · 与 PrefixCache 解耦</text>
 
-<!-- R3: Cross-Stage Connectors & Host Runtime Control -->
-<rect x="722" y="355" width="500" height="47" rx="8" fill="#fff4e0" stroke="#d97706" stroke-width="1.6"/>
-<text class="m-omni-hd" x="972" y="375">[Omni 新增] omni-stage-connector + omni-host-runtime</text>
-<text class="m-omni-sub" x="972" y="393">跨阶段 SHM / RDMA / Mooncake 路由控制 · 内存池管理 · 并行权重元数据/校验调度</text>
+<!-- Process Boundary Arrow: Stage/EngineCore -> Worker Process -->
+<path d="M736 355 V376" stroke="#536b80" stroke-width="1.8" fill="none" marker-start="url(#arr-gray-bi)" marker-end="url(#arr-gray)"/>
+<text class="m-py-sub" x="752" y="370" style="font-size:10.0px;text-anchor:start">单卡同进程 / 多卡 TP·SP·CFG 经 Executor IPC 下发 BatchPlan &amp; 回传第一跳 96B 句柄</text>
 
-<!-- Boundary Arrow: Rust Core -> Python Worker / Model Runner -->
-<path d="M972 412 V432" stroke="#536b80" stroke-width="1.8" fill="none" marker-end="url(#arr-gray)"/>
-<text class="m-py-sub" x="1102" y="427">薄 PyO3 / 指令 + 64B 句柄（释放 GIL）</text>
+<!-- Worker Process Container -->
+<rect x="708" y="378" width="528" height="162" rx="10" fill="#f0f7ff" stroke="#2563eb" stroke-width="1.5" stroke-dasharray="6,3"/>
+<text class="grp-hd" x="722" y="396" fill="#15436e" style="font-size:11.1px">Worker 进程（单卡共进程 / 多卡独立子进程 · Egress SHM 写端 + 永久 Python 执行层）</text>
+
+<!-- Worker-side Track B Connector -->
+<rect x="722" y="403" width="500" height="40" rx="7" fill="#fff4e0" stroke="#d97706" stroke-width="1.5"/>
+<text class="m-omni-hd" x="972" y="420" style="font-size:11.0px">[Omni 新增] omni-stage-connector（Worker Egress SHM 写端 / 跨机 RDMA 租约）</text>
+<text class="m-omni-sub" x="972" y="436" style="font-size:9.6px">复用 omni-shm-protocol 写端 · 跨机 AckRelease 租约 · 权重校验保留 P0 Python 线程池 (8.4GB/s)</text>
 
 <!-- ONLY Python Core Execution Layer -->
-<rect x="708" y="436" width="528" height="56" rx="8" fill="#e8f3fe" stroke="#2563eb" stroke-width="1.8"/>
-<text class="m-py-hd" x="972" y="459">Python Worker &amp; Model Runner（唯一永久保留 Python 的核心执行层）</text>
-<text class="m-py-sub" x="972" y="479">538k 行多模态模型（AR / DiT / VAE / Code2Wav）· 张量组装 · GPU .contiguous() · Pinned DMA</text>
+<rect x="722" y="448" width="500" height="48" rx="7" fill="#e8f3fe" stroke="#2563eb" stroke-width="1.7"/>
+<text class="m-py-hd" x="972" y="468" style="font-size:12.2px">Python Worker &amp; Model Runner（永久保留 Python · 538k 行多模态模型）</text>
+<text class="m-py-sub" x="972" y="486" style="font-size:10px">AR / DiT / VAE / Code2Wav · GPU .contiguous() · 优先 GPU 侧直连 NVENC 压缩流</text>
 
 <!-- Mature Device & Native Runtime Strip -->
-<rect x="708" y="498" width="528" height="38" rx="8" fill="#eef2f6" stroke="#64748b" stroke-width="1.3"/>
-<text class="m-hw-tx" x="972" y="521" style="font-size:9.8px;font-weight:500">原生设备库：PyTorch · CUDA Graph · Triton/FlashInfer · RDMA/NCCL · OpenSSL · PyAV/NVENC</text>
+<rect x="722" y="501" width="500" height="33" rx="7" fill="#eef2f6" stroke="#64748b" stroke-width="1.3"/>
+<text class="m-hw-tx" x="972" y="521" style="font-size:9.7px;font-weight:500">原生设备库：PyTorch · CUDA Graph · Triton/FlashInfer · RDMA/NCCL · OpenSSL · GPU NVENC / 独立软编池</text>
 
 <!-- ==================== BOTTOM 4-ITEM LEGEND ==================== -->
 <rect x="28" y="562" width="1224" height="42" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
