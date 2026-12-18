@@ -11,7 +11,7 @@ const template = read('template.html');
 const number = n => String(n).padStart(2, '0');
 const esc = md.utils.escapeHtml;
 const alias = {background:'summary',workloads:'workloads-1',upstream:'architecture-4',risks:'release-3'};
-const views = [['fig-12','Omni 全景'],['fig-30','上游 vLLM'],['fig-37','跨语言交互'],['fig-34','全双工回放'],['fig-35','视频两跳回放'],['fig-15','共享内存'],['fig-21','全双工路径']];
+const views = [['fig-12','Omni 全景'],['fig-30','上游 vLLM'],['fig-37','跨语言交互'],['fig-39','前端架构'],['fig-34','全双工回放'],['fig-35','视频两跳回放'],['fig-15','共享内存'],['fig-21','全双工路径']];
 const quick = '<div class="quickstart"><a href="#overall">查看架构全景 →</a><a href="#python-pain">Python 痛点</a><a href="#why-rust">为什么选 Rust</a><a href="#fig-34">全双工回放</a><a href="#fig-35">视频两跳回放</a><a href="#measurements">CPU 实测</a></div>';
 const atlas = '<section id="overall" aria-label="架构全景"><div class="atlas" role="group" aria-label="架构图切换"><strong>架构全景</strong>' +
   views.map(([id,label],i)=>'<button type="button" data-view="'+id+'" aria-pressed="'+(i===0)+'">'+label+'</button>').join('')+'</div>';
@@ -97,7 +97,7 @@ function build(diagrams){
   md.renderer.rules.fence=(tokens,i,options,env,self)=>{
     if(tokens[i].info.trim()!=='mermaid') return baseFence(tokens,i,options,env,self);
     const {id,n,title,desc}=captions[index];
-    const customSvg = {'fig-12':'overall.svg','fig-30':'upstream.svg','fig-34':'replay_duplex.svg','fig-35':'replay_video.svg','fig-37':'cross_lang.svg'}[id];
+    const customSvg = {'fig-12':'overall.svg','fig-30':'upstream.svg','fig-34':'replay_duplex.svg','fig-35':'replay_video.svg','fig-37':'cross_lang.svg','fig-39':'frontend.svg'}[id];
     const svg = customSvg ? read(customSvg) : diagrams[index];
     assert.equal(n,++index);
     const [, ,width,height]=svg.match(/viewBox="([-.\d]+ [-.\d]+) ([.\d]+) ([.\d]+)"/);

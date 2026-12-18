@@ -663,7 +663,26 @@ sequenceDiagram
 
 ### 4.2 前端与编排重构：从“单核 FastAPI 混跑”到“纯 Rust 前端 `vllm-omni-rs`”
 
-**核心变化**：把原本挤在单核 Python `uvicorn/asyncio` 里的路由、入站音频、全双工 `journal`、多阶段编排与 `fork` 协调器整体升级为**编译组合上游 `vllm-rs` 的单端口 Rust 二进制**（绝不另拆独立代理 `omni-gateway`），重型 C 视频软编彻底移出前端进程。
+**核心变化**：把原本挤在单核 Python `uvicorn/asyncio` 里的路由、入站音频、全双工 `journal`、多阶段编排与 `fork` 协调器整体升级为**编译组合上游 `vllm-rs` 的单端口 Rust 二进制**（绝不另拆独立代理 `omni-gateway`），重型 C 视频软编彻底移出前端进程（内部模块拆分与重构后 3 条请求流见 **[图 11](#fig-39)**）。
+
+<a id="fig-39"></a>
+
+**图 11　4.2 前端进程 `vllm-omni-rs` 内部架构与重构后请求流**（绿 = 直接复用上游 `vllm-rs`，橙 = `vllm-omni` 新建，红虚线 = 外部故障隔离进程；底部汇总标准 Chat、全双工语音、实时视频 3 条请求路径；独立高清 SVG 渲染）
+
+```mermaid
+flowchart LR
+    CLI["客户端 HTTP/WS"] <--> SRV["[复用上游] vllm-server + #43774 router_extension"]
+    SRV --> CHAT["[复用上游] vllm-chat / tokenizer"]
+    SRV --> RT["[Omni新建] omni-api-routes"]
+    RT --> AUDIO["[Omni新建] omni-audio-core 阻塞池"]
+    AUDIO --> ORCH["[Omni新建] omni-orchestrator (DAG/journal/epoch)"]
+    RT <--> ORCH
+    CHAT --> ECC["[复用上游] engine-core-client"]
+    ORCH <--> ECC
+    ORCH -.-> IN_SHM["[复用上游] vllm-shm-object-storage (Ingress)"]
+    OUT_SHM["[Omni新建] omni-shm-protocol (Egress读)"] -.-> MUX["[Omni新建] omni-media-pipeline (fMP4)"]
+    MUX --> RT
+```
 
 | 前端子模块 | 原来的结构（现状与痛点） | 预期重构为的结构 | 复用 vLLM / Omni 新建 |
 |---|---|---|---|
@@ -676,12 +695,12 @@ sequenceDiagram
 
 #### 4.2.1 音频实时处理核（`omni-audio-core`）关键设计
 
-- **跨块保状态（**[图 11](#fig-20)**）**：每路每秒入站 50 个 20 ms 块，提供有状态连续流 `AudioStreamResampler`（跨块保留延迟线，`reset()` 打断清状态、`flush_into()` 流结束补尾），1 秒 24→16 kHz 正弦波误差从旧实现 **2652 LSB** 降至 **0 LSB**（按 `int16` 刻度 `1/32768`，验收门禁 ≤ 1 LSB）。
+- **跨块保状态（**[图 12](#fig-20)**）**：每路每秒入站 50 个 20 ms 块，提供有状态连续流 `AudioStreamResampler`（跨块保留延迟线，`reset()` 打断清状态、`flush_into()` 流结束补尾），1 秒 24→16 kHz 正弦波误差从旧实现 **2652 LSB** 降至 **0 LSB**（按 `int16` 刻度 `1/32768`，验收门禁 ≤ 1 LSB）。
 - **零分配融合接口**：单次调用融合 `Base64 → G.711/PCM16 → f32 → SIMD 多相 FIR`，由调用方提供目标缓冲（`decode_base64_and_resample_into` / `decode_pcm_and_resample_into(..., out: &mut [f32]) -> Result<usize>`）。P1 过渡期 PyO3 单核直调或批处理 `≤ 4` 线程防回抢 GIL，P2 合入前端阻塞池后消灭 FFI。
 
 <a id="fig-20"></a>
 
-**图 11　音频重采样的结构对比：旧逐块重建 vs 重构跨块保留历史**（实时流必须走右侧路径）
+**图 12　音频重采样的结构对比：旧逐块重建 vs 重构跨块保留历史**（实时流必须走右侧路径）
 
 ```mermaid
 flowchart TB
@@ -714,14 +733,14 @@ flowchart TB
 
 #### 4.2.2 全双工打断原子语义与重连边界
 
-全双工打断（barge-in）的核心难点是**避免乱序迟到块和内核 TCP 发送缓冲吐出旧音频**，重构后在前端同进程内以单主原子临界区闭合（**[图 12](#fig-21)**）：
+全双工打断（barge-in）的核心难点是**避免乱序迟到块和内核 TCP 发送缓冲吐出旧音频**，重构后在前端同进程内以单主原子临界区闭合（**[图 13](#fig-21)**）：
 1. **单主独占 + 下游水位**：前端原子递增 `epoch` 并向全部活跃 Stage 广播 `Cancel(req_id, epoch)`；下游 Stage 持久记 **`min_valid_epoch`**，直接丢弃迟到旧块；
 2. **出站窗口流控**：前端限制单连接未确认（in-flight）出站音频 **`≤ 2` 块（500 ms）**，不让旧音频在内核 TCP 缓冲积压；
 3. **重连亲和回放**：断线重连亲和回原实例，校验令牌与租约代次后按序重放 `journal`；重放中途若来新打断，立即终止回放切新 `epoch`。
 
 <a id="fig-21"></a>
 
-**图 12　单主原子语义下的全双工语音请求、打断与回放路径**（`journal` 与 `invalidate` 始终在前端同一进程内完成）
+**图 13　单主原子语义下的全双工语音请求、打断与回放路径**（`journal` 与 `invalidate` 始终在前端同一进程内完成）
 
 ```mermaid
 sequenceDiagram
@@ -756,7 +775,7 @@ sequenceDiagram
 
 ### 4.3 后端重构：从“耦合调度与主机软编”到“Stage / Worker 分层 + 硬件分流”
 
-**核心变化**：把纯 CPU 调度与 KV 账本沉进 Stage 的 Rust 核，把 538k 行模型和 `Cache-DiT`/`TeaCache` 算法策略永久留在 Python，把视频编码按 GPU 有无 NVENC 硬编硬件分流（**[图 13](#fig-36)**；跨阶段连接器归口至 [4.4](#transport) 统一说明）。
+**核心变化**：把纯 CPU 调度与 KV 账本沉进 Stage 的 Rust 核，把 538k 行模型和 `Cache-DiT`/`TeaCache` 算法策略永久留在 Python，把视频编码按 GPU 有无 NVENC 硬编硬件分流（**[图 14](#fig-36)**；跨阶段连接器归口至 [4.4](#transport) 统一说明）。
 
 <a id="backend-ar"></a>
 <a id="backend-diffusion"></a>
@@ -772,7 +791,7 @@ sequenceDiagram
 
 <a id="fig-36"></a>
 
-**图 13　重构后后端 Stage 控制进程与 Worker 执行进程的清晰物理分层**（单卡可共进程，多卡 TP/SP/CFG 必然分属独立子进程）
+**图 14　重构后后端 Stage 控制进程与 Worker 执行进程的清晰物理分层**（单卡可共进程，多卡 TP/SP/CFG 必然分属独立子进程）
 
 ```mermaid
 flowchart TB
@@ -833,7 +852,7 @@ Worker GPU .contiguous() 写 1 次 SHM (≤32MiB 固定环槽 / >32MiB 按需 SH
 
 <a id="fig-15"></a>
 
-**图 14　重构后跨两跳句柄透传与双向共享内存（Egress 路径示意）**（Stage 进程纯透传 96B 提货单，零像素拷贝；单通道复用 ZMQ，零 `eventfd`，SHM 名 ≤ 30B 兼容 macOS）
+**图 15　重构后跨两跳句柄透传与双向共享内存（Egress 路径示意）**（Stage 进程纯透传 96B 提货单，零像素拷贝；单通道复用 ZMQ，零 `eventfd`，SHM 名 ≤ 30B 兼容 macOS）
 
 ```mermaid
 flowchart TB
@@ -877,7 +896,7 @@ flowchart TB
 
 #### 4.4.2 防泄漏、防卡死与容量治理（对比原 `__del__` 与静态大槽风险）
 
-原来靠 `__del__` 释放既慢又易留孤儿 `/dev/shm`；若按最大 600 MB 视频预留固定大槽，4 通道 × 8 槽会把 `/dev/shm` 撑爆到 **19.2 GB**（**[图 16](#fig-18)**，上游 `#68400` 同类教训）。重构后用 4 重机制兜底（**[图 15](#fig-16)**）：
+原来靠 `__del__` 释放既慢又易留孤儿 `/dev/shm`；若按最大 600 MB 视频预留固定大槽，4 通道 × 8 槽会把 `/dev/shm` 撑爆到 **19.2 GB**（**[图 17](#fig-18)**，上游 `#68400` 同类教训）。重构后用 4 重机制兜底（**[图 16](#fig-16)**）：
 
 1. **显式 `release()` 取代 `__del__`**：消费端在 `finally` 归还槽位；下游若需长期持有，在边界拷贝私有副本后立即 `release()`。
 2. **位图回收 + 满池降级**：按 `slot_id` 位图分配空闲槽（消除 FIFO 队头阻塞）；池满或超大离线载荷（100–600 MiB）自动切**按需一次性 SHM**。
@@ -886,7 +905,7 @@ flowchart TB
 
 <a id="fig-16"></a>
 
-**图 15　重构后共享内存槽位生命周期与代次自愈状态机**（慢消费自动溢出回退，漏释放超 TTL 自动轮换新代次）
+**图 16　重构后共享内存槽位生命周期与代次自愈状态机**（慢消费自动溢出回退，漏释放超 TTL 自动轮换新代次）
 
 ```mermaid
 stateDiagram-v2
@@ -908,7 +927,7 @@ stateDiagram-v2
 
 <a id="fig-18"></a>
 
-**图 16　固定大槽方案对 `/dev/shm` 容量的敏感度警示**（4 通道 × 每槽 600 MB；超大离线视频必须走按需段）
+**图 17　固定大槽方案对 `/dev/shm` 容量的敏感度警示**（4 通道 × 每槽 600 MB；超大离线视频必须走按需段）
 
 ```mermaid
 xychart-beta
@@ -982,7 +1001,7 @@ OnDemandShmHandle { shm_name: [u8; 30], nbytes: u64, monotonic_id: u64, shape: [
 
 <a id="fig-24"></a>
 
-**图 17　双轨构建产物与启动期一次性选择**
+**图 18　双轨构建产物与启动期一次性选择**
 
 ```mermaid
 flowchart TB
@@ -1025,7 +1044,7 @@ flowchart TB
 
 <a id="fig-25"></a>
 
-**图 18　实例级灰度与安全回滚**（启动期锁定后端，异常时按实例摘流回滚而非请求中途切协议）
+**图 19　实例级灰度与安全回滚**（启动期锁定后端，异常时按实例摘流回滚而非请求中途切协议）
 
 ```mermaid
 flowchart TB
@@ -1052,7 +1071,7 @@ flowchart TB
 
 <a id="fig-26"></a>
 
-**图 19　从 P0 纯 Python / GPU 止损到图 6 终极双轨 Rust 架构的门控四阶段演进**
+**图 20　从 P0 纯 Python / GPU 止损到图 6 终极双轨 Rust 架构的门控四阶段演进**
 
 ```mermaid
 flowchart TB
@@ -1096,7 +1115,7 @@ flowchart TB
 
 <a id="fig-27"></a>
 
-**图 20　世界模型端到端测量点**（控制事件与下一块可能错位，需要记录真正应用的块号）
+**图 21　世界模型端到端测量点**（控制事件与下一块可能错位，需要记录真正应用的块号）
 
 ```mermaid
 sequenceDiagram
@@ -1162,7 +1181,7 @@ sequenceDiagram
 
 <a id="fig-14"></a>
 
-**图 21　上游 `auto` 默认化与单端口扩展回退策略**
+**图 22　上游 `auto` 默认化与单端口扩展回退策略**
 
 ```mermaid
 flowchart LR

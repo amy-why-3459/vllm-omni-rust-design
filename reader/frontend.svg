@@ -1,0 +1,276 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="736" viewBox="0 0 1280 736" role="img" aria-labelledby="title desc">
+<title id="title">4.2 前端进程 vllm-omni-rs 内部架构与重构后请求流</title>
+<desc id="desc">单端口纯 Rust 前端 vllm-omni-rs 内部架构图：绿色模块直接复用上游 vllm-rs，橙色模块为 vllm-omni 新建，右侧为后端 Stage/Worker、可选独立软编池与集群协调服务端，底部汇总标准 Chat、全双工语音、实时视频 3 条重构后请求流。</desc>
+<defs>
+  <marker id="arr-vllm" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse">
+    <path fill="#168773" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <marker id="arr-omni" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse">
+    <path fill="#d97706" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <marker id="arr-ipc" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse">
+    <path fill="#2563eb" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <marker id="arr-shm" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse">
+    <path fill="#0f766e" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <marker id="arr-red" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse">
+    <path fill="#dc2626" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <marker id="arr-gray" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+    <path fill="#64748b" d="M0 0L7 3.5L0 7Z"/>
+  </marker>
+  <style>
+    text { font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; }
+    .title { font-size: 20px; font-weight: 700; fill: #10263b; text-anchor: middle; }
+    .sub { font-size: 12.2px; fill: #587084; text-anchor: middle; }
+    .fe-hd { font-size: 13.5px; font-weight: 700; fill: #0d4b40; }
+    .fe-tag { font-size: 10.8px; font-weight: 600; fill: #168773; text-anchor: end; }
+    .hd-rs { font-size: 12.6px; font-weight: 700; fill: #0d4b40; text-anchor: middle; }
+    .sub-rs { font-size: 10.4px; fill: #25685b; text-anchor: middle; }
+    .hd-omni { font-size: 12.6px; font-weight: 700; fill: #854607; text-anchor: middle; }
+    .sub-omni { font-size: 10.4px; fill: #9c5b14; text-anchor: middle; }
+    .hd-py { font-size: 12.4px; font-weight: 700; fill: #15436e; text-anchor: middle; }
+    .sub-py { font-size: 10.2px; fill: #35638d; text-anchor: middle; }
+    .hd-c { font-size: 12px; font-weight: 700; fill: #991b1b; text-anchor: middle; }
+    .sub-c { font-size: 10px; fill: #9f2d2d; text-anchor: middle; }
+    .hd-gray { font-size: 11.8px; font-weight: 700; fill: #334155; text-anchor: middle; }
+    .sub-gray { font-size: 10px; fill: #475569; text-anchor: middle; }
+    .edge-tx { font-size: 9.8px; font-weight: 700; text-anchor: middle; }
+    .badge { font-size: 9.5px; font-weight: 700; text-anchor: middle; }
+    .flow-hd { font-size: 11.4px; font-weight: 700; }
+    .flow-tx { font-size: 11px; fill: #243b50; }
+    .leg-tx { font-size: 11.4px; font-weight: 600; fill: #243b50; }
+  </style>
+</defs>
+
+<rect width="1280" height="736" rx="14" fill="#ffffff"/>
+
+<!-- Title -->
+<text class="title" x="640" y="31">4.2 前端进程 vllm-omni-rs 内部架构与重构后请求流</text>
+<text class="sub" x="640" y="51">从左到右按请求流展开：绿 = 直接复用上游 vllm-rs · 橙 = vllm-omni 新建模块 · 蓝 = 后端进程 · 红虚线 = 外部故障隔离进程</text>
+
+<!-- ==================== LEFT EXTERNAL COLUMN ==================== -->
+<!-- Client -->
+<rect x="20" y="114" width="142" height="106" rx="10" fill="#e8f3fe" stroke="#2563eb" stroke-width="1.6"/>
+<text class="hd-py" x="91" y="142">客户端</text>
+<text class="sub-py" x="91" y="163">HTTP / SSE</text>
+<text class="sub-py" x="91" y="181">全双工 WebSocket</text>
+<text class="sub-py" x="91" y="201">单端口统一接入</text>
+
+<!-- Bootstrap -->
+<rect x="20" y="388" width="142" height="86" rx="10" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="5,3"/>
+<text class="hd-gray" x="91" y="413">Python 启动器</text>
+<text class="sub-gray" x="91" y="432">frontend_selection</text>
+<text class="sub-gray" x="91" y="449">启动期一次性传配置</text>
+<text class="sub-gray" x="91" y="465">+ 32B 会话密钥 fd</text>
+
+<!-- ==================== MAIN CONTAINER: vllm-omni-rs ==================== -->
+<rect x="192" y="70" width="826" height="444" rx="14" fill="#f5fbf9" stroke="#168773" stroke-width="2"/>
+<text class="fe-hd" x="210" y="95">前端进程 · vllm-omni-rs（单端口纯 Rust · 绝不另拆代理 omni-gateway）</text>
+<text class="fe-tag" x="1002" y="95">panic = abort · 进程内 100% 纯 Rust 零 FFI</text>
+
+<!-- Column A: Ingress Routes & Media Muxer (x=210..438, w=228) -->
+<!-- A1: vllm-server (Upstream Reused) -->
+<rect x="210" y="114" width="228" height="84" rx="9" fill="#dff5ec" stroke="#168773" stroke-width="1.6"/>
+<text class="hd-rs" x="324" y="137">[复用上游] vllm-cmd / server</text>
+<text class="sub-rs" x="324" y="157">HTTP/gRPC · TLS · 中间件 · 指标</text>
+<text class="sub-rs" x="324" y="176">经 #43774 router_extension 挂载路由</text>
+
+<!-- A2: omni-api-routes (Omni New) -->
+<rect x="210" y="226" width="228" height="118" rx="9" fill="#fff4e0" stroke="#d97706" stroke-width="1.6"/>
+<text class="hd-omni" x="324" y="249">[Omni 新建] omni-api-routes</text>
+<text class="sub-omni" x="324" y="270">同端口多模态 &amp; 全双工路由：</text>
+<text class="sub-omni" x="324" y="290">/v1/images · /v1/videos</text>
+<text class="sub-omni" x="324" y="309">/v1/audio · /v1/realtime (WS)</text>
+<text class="sub-omni" x="324" y="329">替代 api_server.py 热点路由</text>
+
+<!-- A3: omni-media-pipeline (Omni New) -->
+<rect x="210" y="392" width="228" height="104" rx="9" fill="#fff4e0" stroke="#d97706" stroke-width="1.6"/>
+<text class="hd-omni" x="324" y="415" style="font-size:11.8px">[Omni 新建] omni-media-pipeline</text>
+<text class="sub-omni" x="324" y="436">极轻量纯 Rust fMP4 容器封装</text>
+<text class="sub-omni" x="324" y="455">收百 KB H.264 NAL 直接打包输出</text>
+<text class="sub-omni" x="324" y="476" style="fill:#991b1b;font-weight:600">绝不链入 C libx264 防崩全站</text>
+
+<!-- Column B: Processing & Orchestration (x=478..734, w=256) -->
+<!-- B1: vllm-chat (Upstream Reused) -->
+<rect x="478" y="114" width="256" height="84" rx="9" fill="#dff5ec" stroke="#168773" stroke-width="1.6"/>
+<text class="hd-rs" x="606" y="137">[复用上游] vllm-chat / tokenizer</text>
+<text class="sub-rs" x="606" y="157">标准文本 &amp; Chat 模板、分词与解析</text>
+<text class="sub-rs" x="606" y="176">零额外开销，与上游 vllm-rs 同速</text>
+
+<!-- B2: omni-audio-core (Omni New) -->
+<rect x="478" y="216" width="256" height="74" rx="9" fill="#fff4e0" stroke="#d97706" stroke-width="1.6"/>
+<text class="hd-omni" x="606" y="238">[Omni 新建] omni-audio-core</text>
+<text class="sub-omni" x="606" y="257">独立有界 CPU 阻塞池（不占 Tokio I/O）</text>
+<text class="sub-omni" x="606" y="275">Base64+G.711+有状态 FIR（误差 ≤1 LSB）</text>
+
+<!-- B3: omni-orchestrator (Omni New) -->
+<rect x="478" y="308" width="256" height="106" rx="9" fill="#fff4e0" stroke="#d97706" stroke-width="1.6"/>
+<text class="hd-omni" x="606" y="330">[Omni 新建] omni-orchestrator</text>
+<text class="sub-omni" x="606" y="350">声明式 StageGraph 多阶段 DAG 控制面</text>
+<text class="sub-omni" x="606" y="369">全双工单主原子 journal + epoch 打断</text>
+<text class="sub-omni" x="606" y="388">单连接 ≤2 块(500ms) in-flight 流控</text>
+<text class="sub-omni" x="606" y="405">替代 orchestrator / duplex / delivery</text>
+
+<!-- Column C: Backend Client, SHM & Coord Client (x=778..1002, w=224) -->
+<!-- C1: vllm-engine-core-client + omni-wire-schema -->
+<rect x="778" y="114" width="224" height="84" rx="9" fill="#dff5ec" stroke="#168773" stroke-width="1.6"/>
+<text class="hd-rs" x="890" y="137">[复用上游] engine-core-client</text>
+<text class="sub-rs" x="890" y="157">后端 ZMQ 控制通道与连接底座</text>
+<rect x="794" y="167" width="192" height="22" rx="4" fill="#fff4e0" stroke="#d97706" stroke-width="1.1"/>
+<text class="badge" x="890" y="182" fill="#854607">+ [新建] omni-wire-schema 强校验</text>
+
+<!-- C2: vllm-shm-object-storage (Ingress Reused) -->
+<rect x="778" y="216" width="224" height="78" rx="9" fill="#dff5ec" stroke="#168773" stroke-width="1.6"/>
+<text class="hd-rs" x="890" y="238">[复用上游] mm-cache + SHM</text>
+<text class="sub-rs" x="890" y="257">Ingress 写端（vllm-shm-object）</text>
+<text class="sub-rs" x="890" y="276">用户输入图/视频写 SHM 给后端读</text>
+
+<!-- C3: omni-shm-protocol (Egress New) -->
+<rect x="778" y="312" width="224" height="98" rx="9" fill="#fff4e0" stroke="#d97706" stroke-width="1.6"/>
+<text class="hd-omni" x="890" y="334">[Omni 新建] omni-shm-protocol</text>
+<text class="sub-omni" x="890" y="353">Egress 读端（补齐上游缺口）</text>
+<text class="sub-omni" x="890" y="372">验 HMAC + 零拷贝只读 mmap 96B</text>
+<text class="sub-omni" x="890" y="391">消费完显式 release() 归还槽位</text>
+
+<!-- C4: coord-client (Omni New) -->
+<rect x="778" y="428" width="224" height="68" rx="9" fill="#fff4e0" stroke="#d97706" stroke-width="1.6"/>
+<text class="hd-omni" x="890" y="451">[Omni 新建] coord-client</text>
+<text class="sub-omni" x="890" y="471">只读订阅端 · ArcSwap 无锁路由表</text>
+<text class="sub-omni" x="890" y="487">前端滚动重启零脑裂</text>
+
+<!-- ==================== RIGHT EXTERNAL COLUMN ==================== -->
+<!-- R1: Backend Stage -->
+<rect x="1064" y="106" width="194" height="96" rx="10" fill="#e8f3fe" stroke="#2563eb" stroke-width="1.6"/>
+<text class="hd-py" x="1161" y="130">后端 Stage 0 / Stage 1</text>
+<text class="sub-py" x="1161" y="150">Python 壳 + Rust 核</text>
+<text class="sub-py" x="1161" y="169">记 min_valid_epoch 防旧块</text>
+<text class="sub-py" x="1161" y="188">跳过 unpack 透传 96B 句柄</text>
+
+<!-- R2: Backend Worker -->
+<rect x="1064" y="216" width="194" height="102" rx="10" fill="#e8f3fe" stroke="#2563eb" stroke-width="1.6"/>
+<text class="hd-py" x="1161" y="240">后端 Worker（单/多卡）</text>
+<text class="sub-py" x="1161" y="259">Python 模型 + CUDA / NVENC</text>
+<text class="sub-py" x="1161" y="278">读 Ingress SHM · 写 Egress SHM</text>
+<text class="sub-py" x="1161" y="298" style="fill:#0f766e;font-weight:600">Stage 间 P2P 直连不绕前端</text>
+
+<!-- R3: Soft Encode Pool -->
+<rect x="1064" y="332" width="194" height="84" rx="10" fill="#fef2f2" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="5,3"/>
+<text class="hd-c" x="1161" y="355">[可选] 独立视频软编池</text>
+<text class="sub-c" x="1161" y="374">C libx264 · 仅无 NVENC 卡</text>
+<text class="sub-c" x="1161" y="392">UDS 传 96B ↔ 返 H.264 NAL</text>
+<text class="sub-c" x="1161" y="408">崩溃仅重启子进程不崩前端</text>
+
+<!-- R4: Coordinator Server -->
+<rect x="1064" y="428" width="194" height="72" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="1.5" stroke-dasharray="5,3"/>
+<text class="hd-omni" x="1161" y="451">omni-coordinator 服务端</text>
+<text class="sub-omni" x="1161" y="470">单机同进程 · 多前端独立</text>
+<text class="sub-omni" x="1161" y="488">ZMQ ROUTER 心跳 / PUB 快照</text>
+
+<!-- ==================== CLEAN NON-CROSSING ARROWS ==================== -->
+<!-- Client <-> A1 -->
+<path d="M164 156 H208" stroke="#2563eb" stroke-width="2.2" fill="none" marker-start="url(#arr-ipc)" marker-end="url(#arr-ipc)"/>
+
+<!-- Bootstrap -.-> FE -->
+<path d="M164 431 H190" stroke="#64748b" stroke-width="1.8" stroke-dasharray="5,3" fill="none" marker-end="url(#arr-gray)"/>
+
+<!-- A1 -> B1 (Standard Chat) -->
+<path d="M440 156 H476" stroke="#168773" stroke-width="2.2" fill="none" marker-end="url(#arr-vllm)"/>
+
+<!-- B1 -> C1 (Standard Chat to EngineCore) -->
+<path d="M736 156 H776" stroke="#168773" stroke-width="2.2" fill="none" marker-end="url(#arr-vllm)"/>
+
+<!-- A1 -> A2 (Router Extension Mount) -->
+<path d="M324 200 V224" stroke="#d97706" stroke-width="2.1" fill="none" marker-end="url(#arr-omni)"/>
+
+<!-- A3 -> A2 (fMP4 Output Return) -->
+<path d="M324 390 V346" stroke="#d97706" stroke-width="2.1" fill="none" marker-end="url(#arr-omni)"/>
+<rect x="276" y="357" width="96" height="19" rx="4" fill="#fffbeb" stroke="#fcd34d" stroke-width="1"/>
+<text class="edge-tx" x="324" y="370" fill="#92400e">输出 fMP4 流</text>
+
+<!-- A2 -> B2 (20ms Audio to Blocking Pool) -->
+<path d="M440 253 H476" stroke="#d97706" stroke-width="2.1" fill="none" marker-end="url(#arr-omni)"/>
+
+<!-- B2 -> B3 (Audio to Orchestrator) -->
+<path d="M606 292 V306" stroke="#d97706" stroke-width="2.1" fill="none" marker-end="url(#arr-omni)"/>
+
+<!-- A2 <-> B3 (Control & Audio Stream Return) -->
+<path d="M440 328 H476" stroke="#d97706" stroke-width="2.1" fill="none" marker-start="url(#arr-omni)" marker-end="url(#arr-omni)"/>
+
+<!-- B3 <-> C1 (Control frames via ZMQ in gutter x=760) -->
+<path d="M736 334 H760 V176 H776" stroke="#2563eb" stroke-width="2" fill="none" marker-start="url(#arr-ipc)" marker-end="url(#arr-ipc)"/>
+
+<!-- B3 -> C2 (Ingress large media write in gutter x=750) -->
+<path d="M736 352 H750 V260 H776" stroke="#0f766e" stroke-width="1.9" stroke-dasharray="5,3" fill="none" marker-end="url(#arr-shm)"/>
+
+<!-- C4 -> B3 (Lock-free ArcSwap route read in gutter x=760) -->
+<path d="M776 456 H760 V384 H736" stroke="#d97706" stroke-width="1.9" fill="none" marker-end="url(#arr-omni)"/>
+
+<!-- C3 -> A3 (Egress read -> fMP4 mux in open corridor y=458 below B3) -->
+<path d="M776 394 H752 V458 H440" stroke="#0f766e" stroke-width="2.1" stroke-dasharray="6,3" fill="none" marker-end="url(#arr-shm)"/>
+<rect x="498" y="446" width="222" height="24" rx="5" fill="#ecfdf5" stroke="#10b981" stroke-width="1.2"/>
+<text class="edge-tx" x="609" y="462" fill="#0f766e">读 Egress 帧 / NAL 封 fMP4 → release()</text>
+
+<!-- C1 <-> R1 (ZMQ + 96B) -->
+<path d="M1004 154 H1062" stroke="#2563eb" stroke-width="2.2" fill="none" marker-start="url(#arr-ipc)" marker-end="url(#arr-ipc)"/>
+<rect x="1008" y="128" width="50" height="20" rx="4" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/>
+<text class="edge-tx" x="1033" y="142" fill="#1d4ed8">ZMQ</text>
+
+<!-- C2 -> R2 (Ingress SHM write) -->
+<path d="M1004 254 H1062" stroke="#0f766e" stroke-width="2.2" stroke-dasharray="6,3" fill="none" marker-end="url(#arr-shm)"/>
+<rect x="1006" y="229" width="54" height="19" rx="4" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1"/>
+<text class="edge-tx" x="1033" y="242" fill="#0f766e">Ingress</text>
+
+<!-- R2 -> C3 (Egress SHM read) -->
+<path d="M1062 296 H1033 V338 H1004" stroke="#0f766e" stroke-width="2.2" stroke-dasharray="6,3" fill="none" marker-end="url(#arr-shm)"/>
+<rect x="1007" y="302" width="52" height="19" rx="4" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1"/>
+<text class="edge-tx" x="1033" y="315" fill="#0f766e">Egress</text>
+
+<!-- C3 <-> R3 (UDS to Soft-Encode Pool) -->
+<path d="M1004 378 H1062" stroke="#dc2626" stroke-width="2.1" fill="none" marker-start="url(#arr-red)" marker-end="url(#arr-red)"/>
+<rect x="1009" y="354" width="48" height="19" rx="4" fill="#fef2f2" stroke="#fca5a5" stroke-width="1"/>
+<text class="edge-tx" x="1033" y="367" fill="#b91c1c">UDS</text>
+
+<!-- R4 -> C4 (PUB Snapshot) -->
+<path d="M1062 464 H1004" stroke="#d97706" stroke-width="2.1" fill="none" marker-end="url(#arr-omni)"/>
+<rect x="1009" y="440" width="48" height="19" rx="4" fill="#fffbeb" stroke="#fcd34d" stroke-width="1"/>
+<text class="edge-tx" x="1033" y="453" fill="#92400e">PUB</text>
+
+<!-- ==================== BOTTOM 3-FLOW SUMMARY CARD ==================== -->
+<rect x="20" y="530" width="1238" height="134" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.3"/>
+<text class="hd-gray" x="36" y="554" style="text-anchor:start;font-size:12.6px;fill:#10263b">重构后 3 类典型请求端到端流向（按上面模块从左到右对照）</text>
+
+<!-- Flow 1 -->
+<rect x="36" y="566" width="132" height="24" rx="12" fill="#dff5ec" stroke="#168773" stroke-width="1.1"/>
+<text class="flow-hd" x="102" y="582" fill="#0d4b40" text-anchor="middle">流程 ① 标准 Chat</text>
+<text class="flow-tx" x="180" y="582">客户端 → vllm-server → vllm-chat/tokenizer → engine-core-client → Stage 0 (AR) → SSE 返回（全走上游绿色模块，零额外 Omni 开销）</text>
+
+<!-- Flow 2 -->
+<rect x="36" y="598" width="132" height="24" rx="12" fill="#fff4e0" stroke="#d97706" stroke-width="1.1"/>
+<text class="flow-hd" x="102" y="614" fill="#854607" text-anchor="middle">流程 ② 全双工语音</text>
+<text class="flow-tx" x="180" y="614">WS 20ms 音频 → omni-api-routes → 阻塞池 omni-audio-core → omni-orchestrator(查 ArcSwap) → Stage 0→1 P2P 直连 → 单主校验 epoch+journal(≤2块流控) → 客户端</text>
+
+<!-- Flow 3 -->
+<rect x="36" y="630" width="132" height="24" rx="12" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.1"/>
+<text class="flow-hd" x="102" y="646" fill="#0f766e" text-anchor="middle">流程 ③ 实时视频</text>
+<text class="flow-tx" x="180" y="646">Ingress 上游 SHM 写输入 → Worker 写 1 次 Egress SHM → Stage 透传 96B → 有 NVENC 直送 fMP4 封装 / 无 NVENC 经 UDS 交独立软编池返 NAL → release() 退槽</text>
+
+<!-- ==================== LEGEND BAR ==================== -->
+<rect x="20" y="678" width="1238" height="42" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+
+<rect x="40" y="691" width="18" height="15" rx="3" fill="#dff5ec" stroke="#168773" stroke-width="1.4"/>
+<text class="leg-tx" x="66" y="703" fill="#0d4b40">直接复用上游 vllm-rs (vllm@main)</text>
+
+<rect x="316" y="691" width="18" height="15" rx="3" fill="#fff4e0" stroke="#d97706" stroke-width="1.4"/>
+<text class="leg-tx" x="342" y="703" fill="#854607">vllm-omni 新建 Rust 模块</text>
+
+<rect x="546" y="691" width="18" height="15" rx="3" fill="#e8f3fe" stroke="#2563eb" stroke-width="1.4"/>
+<text class="leg-tx" x="572" y="703" fill="#15436e">外部客户端 / 后端进程</text>
+
+<rect x="762" y="691" width="18" height="15" rx="3" fill="#fef2f2" stroke="#dc2626" stroke-width="1.4" stroke-dasharray="4,2"/>
+<text class="leg-tx" x="788" y="703" fill="#991b1b">外部故障隔离软编池 (UDS)</text>
+
+<line x1="998" y1="699" x2="1032" y2="699" stroke="#0f766e" stroke-width="2.4" stroke-dasharray="6,3"/>
+<text class="leg-tx" x="1040" y="703" fill="#0f766e">零拷贝双向 SHM</text>
+</svg>

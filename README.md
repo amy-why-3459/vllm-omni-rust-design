@@ -10,7 +10,7 @@
 - [全双工单核摸顶](https://amy-why-3459.github.io/vllm-omni-rust-design/#duplex-saturation) · [音频 PyO3+SIMD 与 GIL](https://amy-why-3459.github.io/vllm-omni-rust-design/#measurements) · [视频真卡两跳](https://amy-why-3459.github.io/vllm-omni-rust-design/#shm-results) · [离线 Diffusion 实测](https://amy-why-3459.github.io/vllm-omni-rust-design/#offline-results) · [实施与验收](https://amy-why-3459.github.io/vllm-omni-rust-design/#delivery)
 - 在全景区可切换 Omni、上游 vLLM、跨语言交互、全双工回放、视频两跳回放、共享内存和全双工路径七个视图。另见 [vLLM-Omni 全双工设计](https://amy-why-3459.github.io/vllm-omni-duplex-design/#overall)。
 
-阅读版包含 21 张图和全部对照表。按 `Ctrl K` 或 `⌘ K` 搜索。单击图表放大，左右方向键切换。点击「Markdown 原文」可下载含 Mermaid 图源的文档。
+阅读版包含 22 张图和全部对照表。按 `Ctrl K` 或 `⌘ K` 搜索。单击图表放大，左右方向键切换。点击「Markdown 原文」可下载含 Mermaid 图源的文档。
 
 ## 更新与发布
 
