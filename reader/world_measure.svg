@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="584" viewBox="0 0 1280 584" role="img" aria-labelledby="title desc">
-<title id="title">6.2 世界模型端到端测量点（t0 → t7）与时钟 / 内存上报口径</title>
+<title id="title">5.2 世界模型端到端测量点（t0 → t7）与时钟 / 内存上报口径</title>
 <desc id="desc">四泳道世界模型端到端测量点时序图：展示客户端 t0 提交动作、前端 t1 接纳转发、Stage t2 指定应用块号、Worker t3 推理与 GPU 连续化/NVENC 就绪、t4 写共享区签发 96B 句柄、Stage t5 零拷贝透传、前端 t6 fMP4 封装并显式 release、客户端 t7 收到画面，底部汇总单调时钟、块号对齐与内存分离上报口径。</desc>
 <defs>
   <marker id="arr-ipc" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
@@ -29,7 +29,7 @@
 <rect width="1280" height="584" rx="14" fill="#ffffff"/>
 
 <!-- Title -->
-<text class="title" x="640" y="31">6.2 世界模型端到端测量点（t0 → t7）与时钟 / 内存上报口径</text>
+<text class="title" x="640" y="31">5.2 世界模型端到端测量点（t0 → t7）与时钟 / 内存上报口径</text>
 <text class="sub" x="640" y="51">以客户端同一单调时钟计算端到端 t7 − t0；明确记录动作真正生效的 chunk 块号，避免控制事件与下一块错位</text>
 
 <!-- ==================== 4 PARTICIPANT HEADERS ==================== -->

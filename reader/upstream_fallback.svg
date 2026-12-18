@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="624" viewBox="0 0 1280 624" role="img" aria-labelledby="title desc">
-<title id="title">8.1 上游 #72769 默认 auto 回退策略与分层升级验证链</title>
+<title id="title">4.3 上游 #72769 默认 auto 回退策略与分层升级验证链</title>
 <desc id="desc">上下两区架构图：上区展示三大启动入口经上游 #72401/#72769/#74449 与 --dry-run 探针裁决后进入单端口 vllm-omni-rs、安全回退 Python 单主入口或 Fail-closed 拒绝启动，且前两条路径共享同一套协议与多阶段契约回归测试；下区展示升级上游 vLLM 时的五步分层验证链。</desc>
 <defs>
   <marker id="arr-vllm" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
@@ -35,7 +35,7 @@
 <rect width="1280" height="624" rx="14" fill="#ffffff"/>
 
 <!-- Title -->
-<text class="title" x="640" y="31">8.1 上游 #72769 默认 auto 回退策略与分层升级验证链</text>
+<text class="title" x="640" y="31">4.3 上游 #72769 默认 auto 回退策略与分层升级验证链</text>
 <text class="sub" x="640" y="51">防止上游默认切 Rust 前端时静默误切 Omni 插件路由，并固化跨仓升级的五步最小回归顺序</text>
 
 <!-- ==================== TOP PANEL: AUTO FALLBACK DECISION ==================== -->

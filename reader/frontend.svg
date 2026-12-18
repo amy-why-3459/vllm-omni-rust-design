@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="736" viewBox="0 0 1280 736" role="img" aria-labelledby="title desc">
-<title id="title">4.2 前端进程 vllm-omni-rs 内部架构与重构后请求流</title>
+<title id="title">3.1 前端进程 vllm-omni-rs 内部架构与重构后请求流</title>
 <desc id="desc">单端口纯 Rust 前端 vllm-omni-rs 内部架构图：绿色模块直接复用上游 vllm-rs，橙色模块为 vllm-omni 新建，右侧为后端 Stage/Worker、可选独立软编池与集群协调服务端，底部汇总标准 Chat、全双工语音、实时视频 3 条重构后请求流。</desc>
 <defs>
   <marker id="arr-vllm" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse">
@@ -47,7 +47,7 @@
 <rect width="1280" height="736" rx="14" fill="#ffffff"/>
 
 <!-- Title -->
-<text class="title" x="640" y="31">4.2 前端进程 vllm-omni-rs 内部架构与重构后请求流</text>
+<text class="title" x="640" y="31">3.1 前端进程 vllm-omni-rs 内部架构与重构后请求流</text>
 <text class="sub" x="640" y="51">从左到右按请求流展开：绿 = 直接复用上游 vllm-rs · 橙 = vllm-omni 新建模块 · 蓝 = 后端进程 · 红虚线 = 外部故障隔离进程</text>
 
 <!-- ==================== LEFT EXTERNAL COLUMN ==================== -->

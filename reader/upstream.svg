@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="620" viewBox="0 0 1280 620" role="img" aria-labelledby="title desc">
 <title id="title">上游 vLLM 双轨 Rust 架构：前端已默认化，后端评审中，Worker / Model Runner 永久留 Python（2026-12-17）</title>
-<desc id="desc">与图 6 严格对称的上游 vLLM 双轨架构：左列为轨道 A 已合入的 Rust 前端子进程（含进行中的托管前端扩展 PR/RFC），右列上方为 EngineCore 进程内评审中的 Rust 调度 (#66862, 5.2×) 与 vllm-kv-cache (#72882, 11.3–44.3×) 内核（保留 Python loop / MultiprocExecutor），右列下方为独立/共进程且永久保留 Python 的 Worker &amp; Model Runner (MRV2) 及原生设备库。</desc>
+<desc id="desc">与图 5 严格对称的上游 vLLM 双轨架构：左列为轨道 A 已合入的 Rust 前端子进程（含进行中的托管前端扩展 PR/RFC），右列上方为 EngineCore 进程内评审中的 Rust 调度 (#66862, 5.2×) 与 vllm-kv-cache (#72882, 11.3–44.3×) 内核（保留 Python loop / MultiprocExecutor），右列下方为独立/共进程且永久保留 Python 的 Worker &amp; Model Runner (MRV2) 及原生设备库。</desc>
 <defs>
   <marker id="arr-gray" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
     <path fill="#536b80" d="M0 0L7 3.5L0 7Z"/>

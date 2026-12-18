@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="752" viewBox="0 0 1280 752" role="img" aria-labelledby="title desc">
-<title id="title">4.3 后端进程内部架构：Stage 控制进程 + Worker 执行进程与视频硬件分流</title>
+<title id="title">3.2 后端进程内部架构：Stage 控制进程 + Worker 执行进程与视频硬件分流</title>
 <desc id="desc">后端物理分层架构图：左侧 Stage 控制进程采用 Python 壳 + Rust 核（公开钩子复用上游 AR/KV，新建 Diffusion 通用调度与 WorldKV，算法策略留 Python），中间 Worker 执行进程永久保留 538k 行 Python 模型并挂载薄 Rust 连接器写端与原生设备库，右侧按 GPU 是否有 NVENC 硬件引擎清晰分流视频编码，底部汇总 3 条核心路径。</desc>
 <defs>
   <marker id="arr-vllm" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse">
@@ -46,7 +46,7 @@
 <rect width="1280" height="752" rx="14" fill="#ffffff"/>
 
 <!-- Title -->
-<text class="title" x="640" y="31">4.3 后端进程内部架构：Stage 控制进程 + Worker 执行进程与视频硬件分流</text>
+<text class="title" x="640" y="31">3.2 后端进程内部架构：Stage 控制进程 + Worker 执行进程与视频硬件分流</text>
 <text class="sub" x="640" y="51">绿 = 公开钩子复用上游 vllm · 橙 = vllm-omni 新建 Rust 核 · 蓝 = 保留 Python 壳/模型 · 灰 = 永久原生设备生态 · 红虚线 = 独立软编隔离</text>
 
 <!-- ==================== LEFT INPUT: FROM FRONTEND ==================== -->

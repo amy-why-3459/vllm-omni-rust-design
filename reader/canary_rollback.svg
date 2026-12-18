@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="516" viewBox="0 0 1280 516" role="img" aria-labelledby="title desc">
-<title id="title">5.2 实例级灰度发布与安全回滚流程</title>
+<title id="title">4.2 实例级灰度发布与安全回滚流程</title>
 <desc id="desc">实例级灰度与安全回滚流程图：先通过离线对拍、双向 Schema 黄金字节与差分 fuzzing 准入，再以明确配置启动灰度实例并持续校验正确性、尾延迟与资源指标；通过则按批次扩大灰度，失败则按实例摘流、排空会话并显式 release 句柄、切回纯 Python 重启并核查残余 SHM，绝不在请求中途切协议。</desc>
 <defs>
   <marker id="arr-vllm" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
@@ -32,7 +32,7 @@
 <rect width="1280" height="516" rx="14" fill="#ffffff"/>
 
 <!-- Title -->
-<text class="title" x="640" y="31">5.2 实例级灰度发布与安全回滚流程</text>
+<text class="title" x="640" y="31">4.2 实例级灰度发布与安全回滚流程</text>
 <text class="sub" x="640" y="51">启动期锁定后端，异常时按实例摘流排空并重启回退，严禁在单条请求中途切换协议</text>
 
 <!-- ==================== TOP ROW: MAIN CANARY HAPPY PATH ==================== -->

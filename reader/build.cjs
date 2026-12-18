@@ -48,10 +48,6 @@ async function render(){
         const bars = doc.querySelectorAll('.bar-plot-0 rect');
         if(bars.length!==values.length)throw new Error('Expected a single series in '+id);
         bars.forEach((bar,j)=>{
-          if(src.includes('24k NumPy') && j%2)bar.setAttribute('fill','#136f60');
-          if(src.includes('A · C64(撞墙)'))bar.setAttribute('fill',['#c15a3b','#26818c','#136f60','#26818c','#136f60'][j]);
-          if(src.includes('A · 现状两跳') && values.length===4)bar.setAttribute('fill',['#55758d','#687fb3','#26818c','#136f60'][j]);
-          if(src.includes('400 MiB 离线载荷'))bar.setAttribute('fill',['#55758d','#26818c','#136f60'][j]);
           const label=doc.createElementNS('http://www.w3.org/2000/svg','text');
           const height=Number(bar.getAttribute('height'));
           label.setAttribute('x',Number(bar.getAttribute('x'))+Number(bar.getAttribute('width'))/2);
@@ -76,12 +72,18 @@ function build(diagrams){
   let body = source.replace(/^\*\*阅读入口\*\*.+$/m,'').replace(/<a id="overall"><\/a>\n\n/,'');
   body = body.replace(/^<a id="([^"]+)"><\/a>\n\n(#{2,4}) (.+)$/gm,(_,id,h,title)=>{
     const parts=title.match(/^(\d+(?:\.\d+)*|附录)\.?\s+(.+)/);
-    if(h.length===2 || ['motivation','python-pain','why-rust','benefits','paths','measurements','shm-results','offline-results','principles','upstream-model','architecture-1','cross-lang','services','services-5','transport'].includes(id)){
+    if(h.length===2 || ['motivation','python-pain','why-rust','paths','measurements','shm-results','offline-results','principles','upstream-model','architecture-1','cross-lang','decision','architecture-3','services','services-5','transport','release-1','release-2','upstream','delivery-1','delivery-2'].includes(id)){
       const sign=h.length===2 ? (parts[1]==='附录'?'附':number(parts[1])) : (h.length===4?'·':parts[1]);
-      const short={architecture:'总体目标架构',decision:'模块决策矩阵与评测口径',modules:'核心模块详细设计',
-        release:'构建、打包与多平台 CI/CD',upstream:'与上游双轨 Rust 协同','python-pain':'Python 运行时痛点',measurements:'实测 · 全双工语音与音频',
-        'shm-results':'实测 · 实时世界模型两跳','offline-results':'实测 · 离线 Diffusion',paths:'三类场景与实测证据','architecture-1':'Omni 终极目标全景',
-        'cross-lang':'全局对比：3 进程与 3 边界',services:'前端重构：音频与编排','services-5':'后端重构：调度与编码',transport:'传输重构：SHM 与协议'}[id]||parts[2];
+      const short={architecture:'总体目标架构与决策',modules:'核心模块详细设计',
+        release:'构建、裁决与上游治理',delivery:'路线图与评测口径',risks:'工程风险与验收门禁',
+        motivation:'三类场景与 Python 痛点','python-pain':'Python 运行时五大痛点',
+        paths:'三类场景瓶颈与实测',measurements:'实测 · 全双工语音与音频',
+        'shm-results':'实测 · 实时世界模型两跳','offline-results':'实测 · 离线 Diffusion',
+        'upstream-model':'上游 vLLM 双轨基线','architecture-1':'Omni 终极目标全景',
+        'cross-lang':'重构对比与 3 类边界',decision:'模块决策总表（SSOT）','architecture-3':'三层源码布局',
+        services:'前端重构：音频与编排','services-5':'后端重构：调度与编码',transport:'传输重构：SHM 与协议',
+        'release-1':'双轨制品与 ABI 边界','release-2':'启动裁决与灰度回滚',upstream:'上游兼容与双栈治理',
+        'delivery-1':'四阶段门控路线图','delivery-2':'性能实验与业务指标'}[id]||parts[2];
       chapterLinks.push('<a'+(h.length>2?' class="sub"':'')+' href="#'+id+'"><span>'+sign+'</span><em>'+md.renderInline(short)+'</em></a>');
     }
     const extra=alias[id]?'<div class="alias" id="'+alias[id]+'"></div>\n\n':'';

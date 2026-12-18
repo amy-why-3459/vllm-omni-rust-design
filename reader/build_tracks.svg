@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="636" viewBox="0 0 1280 636" role="img" aria-labelledby="title desc">
-<title id="title">5.1 双轨独立构建产物与启动期一次性裁决</title>
+<title id="title">4.1 双轨独立构建产物与启动期一次性裁决</title>
 <desc id="desc">从左到右展示共享纯库 rust-common 单向供给 3 类物理隔离构建产物（纯 Python 主包、轨道 B panic=unwind 伴生包、轨道 A panic=abort 单端口前端），经启动期一次性探针与版本/ABI/Schema 校验，确定性进入锁定执行、安全回退纯 Python 或 fail-closed 拒绝启动 3 种结果。</desc>
 <defs>
   <marker id="arr-vllm" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
@@ -40,7 +40,7 @@
 <rect width="1280" height="636" rx="14" fill="#ffffff"/>
 
 <!-- Title -->
-<text class="title" x="640" y="31">5.1 双轨独立构建产物与启动期一次性裁决</text>
+<text class="title" x="640" y="31">4.1 双轨独立构建产物与启动期一次性裁决</text>
 <text class="sub" x="640" y="51">物理隔离 rust-common / rust-native (unwind) / rust-frontend (abort)，启动期全进程组一次写死，运行中绝不静默切换</text>
 
 <!-- ==================== COL 1: SHARED LIB + 3 BUILD ARTIFACTS ==================== -->

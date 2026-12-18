@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="776" viewBox="0 0 1280 776" role="img" aria-labelledby="title desc">
-<title id="title">4.4 跨进程双向共享内存与线协议重构：4 次拷贝（上） → 1 次写入 + 96B 透传（下）</title>
+<title id="title">3.3 跨进程双向共享内存与线协议重构：4 次拷贝（上） → 1 次写入 + 96B 透传（下）</title>
 <desc id="desc">上下对照架构图：上方红色区域展示旧链路 13.71 MiB 视频块拷贝 4 次与双轨 SHM 痛点（35.63 ms），下方展示重构后的双向共享内存与线协议架构（Ingress 复用上游 vllm-shm-object-storage，Egress 新建 rust-common/omni-shm-protocol 补齐 Rust 读端与位图/TTL/孤儿清理，Stage 跳过 unpack 原样透传 96B 句柄降至 2.81 ms），底部汇总上游复用与 P0 改动文件清单。</desc>
 <defs>
   <marker id="arr-old" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
@@ -46,7 +46,7 @@
 <rect width="1280" height="776" rx="14" fill="#ffffff"/>
 
 <!-- Title -->
-<text class="title" x="640" y="30">4.4 跨进程双向共享内存与线协议重构：4 次拷贝（上） → 1 次写入 + 96B 透传（下）</text>
+<text class="title" x="640" y="30">3.3 跨进程双向共享内存与线协议重构：4 次拷贝（上） → 1 次写入 + 96B 透传（下）</text>
 <text class="sub" x="640" y="50">绿 = 直接复用上游 vllm（Ingress 写端 &amp; P0 模式） · 橙 = vllm-omni 新建（Egress 读端 / 96B 句柄 / 位图与 TTL） · 蓝 = P0 现有代码改造点</text>
 
 <!-- ==================== TOP STRIP: BEFORE (4 COPIES = 35.63ms) ==================== -->

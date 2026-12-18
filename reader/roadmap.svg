@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="670" viewBox="0 0 1280 670" role="img" aria-labelledby="title desc">
-<title id="title">6.1 从 P0 纯 Python / GPU 止损到终极双轨 Rust 架构的门控四阶段演进</title>
+<title id="title">5.1 从 P0 纯 Python / GPU 止损到终极双轨 Rust 架构的门控四阶段演进</title>
 <desc id="desc">四阶段事件门控路线图：P0 纯 Python/GPU 止损与补测基线 → Gate 1 → P1 rust-common 与双轨并行起跑 + NVENC 评估 → Gate 2 上游里程碑门控 → P2 上游合流（全双工、AR/KV 钩子、WorldKV）→ Gate 3 一致性门禁 → P3 通用 Diffusion 调度、连接面与多副本协调器收口达成终态。</desc>
 <defs>
   <marker id="arr-gate" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
@@ -28,7 +28,7 @@
 <rect width="1280" height="670" rx="14" fill="#ffffff"/>
 
 <!-- Title -->
-<text class="title" x="640" y="31">6.1 四阶段事件门控（Gate-driven）演进路线图：P0 止损 → P3 终态收口</text>
+<text class="title" x="640" y="31">5.1 四阶段事件门控（Gate-driven）演进路线图：P0 止损 → P3 终态收口</text>
 <text class="sub" x="640" y="51">以「上游里程碑 + 实测性能/一致性门槛」驱动推进，前一阶段收益未固化或上游未定稿绝不强行铺开重型重写</text>
 
 <!-- ==================== PHASE 0 (x=20..294, w=274) ==================== -->
